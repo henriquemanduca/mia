@@ -1,0 +1,19 @@
+# Binaries
+/bin/
+/dist/
+/mia
+
+# Test artifacts
+coverage.out
+*.test
+
+# Editor / IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Local environment
+.env
+.env.local
