@@ -1,0 +1,106 @@
+[
+  {
+    "id": "pbc_miaprojects",
+    "name": "projects",
+    "type": "base",
+    "system": false,
+    "listRule": "@request.auth.id != ''",
+    "viewRule": "@request.auth.id != ''",
+    "createRule": "@request.auth.id != ''",
+    "updateRule": "@request.auth.id != ''",
+    "deleteRule": "@request.auth.id != ''",
+    "fields": [
+      {
+        "name": "slug",
+        "type": "text",
+        "required": true,
+        "min": 1,
+        "max": 64,
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "required": false,
+        "max": 120
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "required": false,
+        "max": 1000
+      },
+      {
+        "name": "created",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": false
+      },
+      {
+        "name": "updated",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": true
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX idx_projects_slug ON projects (slug)"
+    ]
+  },
+  {
+    "id": "pbc_miamemories",
+    "name": "memories",
+    "type": "base",
+    "system": false,
+    "listRule": "@request.auth.id != ''",
+    "viewRule": "@request.auth.id != ''",
+    "createRule": "@request.auth.id != ''",
+    "updateRule": "@request.auth.id != ''",
+    "deleteRule": "@request.auth.id != ''",
+    "fields": [
+      {
+        "name": "project",
+        "type": "relation",
+        "required": false,
+        "collectionId": "pbc_miaprojects",
+        "maxSelect": 1,
+        "cascadeDelete": false
+      },
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "min": 1,
+        "max": 255
+      },
+      {
+        "name": "content",
+        "type": "text",
+        "required": true,
+        "max": 1048576
+      },
+      {
+        "name": "tags",
+        "type": "json",
+        "required": false,
+        "maxSize": 65536
+      },
+      {
+        "name": "created",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": false
+      },
+      {
+        "name": "updated",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": true
+      }
+    ],
+    "indexes": [
+      "CREATE INDEX idx_memories_project ON memories (project)",
+      "CREATE INDEX idx_memories_updated ON memories (updated)"
+    ]
+  }
+]

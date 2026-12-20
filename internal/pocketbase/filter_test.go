@@ -1,0 +1,55 @@
+package pocketbase
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/henrique/mia/internal/domain"
+)
+
+func TestEscapeFilterValue(t *testing.T) {
+	got := EscapeFilterValue(`O'Reilly \ path`)
+	want := `O\'Reilly \\ path`
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestTokenizeQuery(t *testing.T) {
+	got := TokenizeQuery(`  pocketbase "auth refresh"  jwt  `)
+	want := []string{"pocketbase", "auth refresh", "jwt"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	got = TokenizeQuery(`"unclosed phrase`)
+	want = []string{"unclosed phrase"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unclosed quote: got %v, want %v", got, want)
+	}
+
+	if got := TokenizeQuery("   \"\"  "); len(got) != 0 {
+		t.Fatalf("expected empty tokens, got %v", got)
+	}
+}
+
+func TestBuildMemoryFilter(t *testing.T) {
+	got := BuildMemoryFilter("proj123", domain.ScopeProject, []string{"go", "adr"}, `auth "token refresh"`)
+	want := `project = 'proj123' && tags ~ '"go"' && tags ~ '"adr"' && (title ~ 'auth' || content ~ 'auth' || tags ~ 'auth') && (title ~ 'token refresh' || content ~ 'token refresh' || tags ~ 'token refresh')`
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	if g := BuildMemoryFilter("", domain.ScopeGlobal, nil, ""); g != "project = ''" {
+		t.Fatalf("global filter = %q", g)
+	}
+	if pg := BuildMemoryFilter("p1", domain.ScopeProjectAndGlobal, nil, ""); pg != "(project = 'p1' || project = '')" {
+		t.Fatalf("project+global filter = %q", pg)
+	}
+	if all := BuildMemoryFilter("", domain.ScopeAll, nil, ""); all != "" {
+		t.Fatalf("all filter = %q, want empty", all)
+	}
+	if esc := BuildMemoryFilter("", domain.ScopeAll, nil, "O'Reilly"); esc != `(title ~ 'O\'Reilly' || content ~ 'O\'Reilly' || tags ~ 'O\'Reilly')` {
+		t.Fatalf("escaped query filter = %q", esc)
+	}
+}
