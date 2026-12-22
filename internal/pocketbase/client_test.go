@@ -204,7 +204,7 @@ func TestSetupIdempotentAndUserCreation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first setup failed: %v", err)
 	}
-	if !rep1.UserCreated || rep1.Collections[1].Status != "created" || rep1.Collections[2].Status != "created" {
+	if !rep1.UserCreated || rep1.Collections[1].Status != "created" || rep1.Collections[2].Status != "created" || rep1.Collections[3].Status != "created" {
 		t.Fatalf("unexpected first report: %+v", rep1)
 	}
 
@@ -216,8 +216,163 @@ func TestSetupIdempotentAndUserCreation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second setup failed: %v", err)
 	}
-	if rep2.Collections[1].Status != "exists" || rep2.Collections[2].Status != "exists" {
+	if rep2.Collections[1].Status != "exists" || rep2.Collections[2].Status != "exists" || rep2.Collections[3].Status != "exists" {
 		t.Fatalf("unexpected second report: %+v", rep2)
+	}
+}
+
+func TestSetupMigratesExistingCollections(t *testing.T) {
+	// Simulate an existing PocketBase v0.23+ server with system id fields,
+	// PocketBase-assigned field IDs, backtick-quoted indexes, a drifted rule on projects,
+	// a custom field on memories, and NO attachments collection yet.
+	collections := map[string]map[string]any{
+		"users": {"id": "_pb_users_auth_", "name": "users", "type": "auth"},
+		"projects": {
+			"id":         "existing_proj_id",
+			"name":       "projects",
+			"type":       "base",
+			"system":     false,
+			"listRule":   "@request.auth.id != ''", // drifted rule
+			"viewRule":   authRule,
+			"createRule": authRule,
+			"updateRule": authRule,
+			"deleteRule": authRule,
+			"fields": []any{
+				map[string]any{"id": "text3208210256", "name": "id", "type": "text", "system": true, "primaryKey": true, "required": true},
+				map[string]any{"id": "slug_fid", "name": "slug", "type": "text", "required": true, "min": float64(1), "max": float64(64), "pattern": `^[a-z0-9]+(?:-[a-z0-9]+)*$`},
+				map[string]any{"id": "name_fid", "name": "name", "type": "text", "max": float64(120)},
+				map[string]any{"id": "desc_fid", "name": "description", "type": "text", "max": float64(1000)},
+				map[string]any{"id": "created_fid", "name": "created", "type": "autodate", "onCreate": true, "onUpdate": false},
+				map[string]any{"id": "updated_fid", "name": "updated", "type": "autodate", "onCreate": true, "onUpdate": true},
+			},
+			"indexes": []any{
+				"CREATE UNIQUE INDEX `idx_projects_slug` ON `projects` (`slug`)",
+			},
+		},
+		"memories": {
+			"id":         "existing_mem_id",
+			"name":       "memories",
+			"type":       "base",
+			"system":     false,
+			"listRule":   authRule,
+			"viewRule":   authRule,
+			"createRule": authRule,
+			"updateRule": authRule,
+			"deleteRule": authRule,
+			"fields": []any{
+				map[string]any{"id": "text3208210256", "name": "id", "type": "text", "system": true, "primaryKey": true, "required": true},
+				map[string]any{"id": "proj_rel", "name": "project", "type": "relation", "required": false, "collectionId": "existing_proj_id", "maxSelect": float64(1), "cascadeDelete": false},
+				map[string]any{"id": "title_fid", "name": "title", "type": "text", "required": true, "min": float64(1), "max": float64(255)},
+				map[string]any{"id": "content_fid", "name": "content", "type": "text", "required": true, "max": float64(domain.MaxContentBytes)},
+				map[string]any{"id": "tags_fid", "name": "tags", "type": "json", "maxSize": float64(65536)},
+				map[string]any{"id": "custom_fid", "name": "custom_note", "type": "text", "max": float64(100)},
+				map[string]any{"id": "created_fid", "name": "created", "type": "autodate", "onCreate": true, "onUpdate": false},
+				map[string]any{"id": "updated_fid", "name": "updated", "type": "autodate", "onCreate": true, "onUpdate": true},
+			},
+			"indexes": []any{
+				"CREATE INDEX `idx_memories_project_updated` ON `memories` (`project`, `updated`)",
+				"CREATE INDEX `idx_memories_updated` ON `memories` (`updated`)",
+			},
+		},
+	}
+
+	patchCount := 0
+	var patchedProjects map[string]any
+	var createdAttachments pbCollection
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/collections/_superusers/auth-with-password":
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "su-tok", "record": map[string]any{"id": "su1"}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/collections/"):
+			name := strings.TrimPrefix(r.URL.Path, "/api/collections/")
+			col, ok := collections[name]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "not found"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(col)
+		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/collections/"):
+			patchCount++
+			targetID := strings.TrimPrefix(r.URL.Path, "/api/collections/")
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for name, col := range collections {
+				if col["id"] == targetID || name == targetID {
+					collections[name] = body
+					if name == "projects" {
+						patchedProjects = body
+					}
+					_ = json.NewEncoder(w).Encode(body)
+					return
+				}
+			}
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/collections":
+			var raw map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&raw)
+			if raw["name"] == "attachments" {
+				b, _ := json.Marshal(raw)
+				_ = json.Unmarshal(b, &createdAttachments)
+			}
+			collections[raw["name"].(string)] = raw
+			_ = json.NewEncoder(w).Encode(raw)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient(srv.URL)
+	rep1, err := c.Setup(context.Background(), SetupOptions{SuperuserEmail: "admin@example.com", SuperuserPassword: "pw"})
+	if err != nil {
+		t.Fatalf("migration setup failed: %v", err)
+	}
+	if rep1.Collections[1].Status != "updated" || rep1.Collections[2].Status != "exists" || rep1.Collections[3].Status != "created" {
+		t.Fatalf("unexpected migration report: %+v", rep1.Collections)
+	}
+	if patchCount != 1 {
+		t.Fatalf("expected 1 PATCH (projects only), got %d", patchCount)
+	}
+	// Verify system id field and field IDs were preserved on PATCH.
+	hasSystemID := false
+	hasSlugFID := false
+	for _, f := range patchedProjects["fields"].([]any) {
+		fm := f.(map[string]any)
+		if fm["name"] == "id" && fm["system"] == true && fm["primaryKey"] == true {
+			hasSystemID = true
+		}
+		if fm["name"] == "slug" && fm["id"] == "slug_fid" {
+			hasSlugFID = true
+		}
+	}
+	if !hasSystemID || !hasSlugFID {
+		t.Fatalf("PATCH dropped system id or field id: %+v", patchedProjects["fields"])
+	}
+	// Verify attachments collection linked to actual existing_mem_id.
+	linkedMemCol := ""
+	for _, f := range createdAttachments.Fields {
+		if f.Name == "memory" {
+			linkedMemCol = f.CollectionID
+		}
+	}
+	if linkedMemCol != "existing_mem_id" {
+		t.Fatalf("attachments.memory collectionId = %q, want existing_mem_id", linkedMemCol)
+	}
+
+	// Re-running setup sends zero PATCH requests and reports "exists" for all 3.
+	patchCount = 0
+	rep2, err := c.Setup(context.Background(), SetupOptions{SuperuserEmail: "admin@example.com", SuperuserPassword: "pw"})
+	if err != nil {
+		t.Fatalf("second setup failed: %v", err)
+	}
+	if patchCount != 0 {
+		t.Fatalf("expected 0 PATCHes on idempotent rerun, got %d", patchCount)
+	}
+	if rep2.Collections[1].Status != "exists" || rep2.Collections[2].Status != "exists" || rep2.Collections[3].Status != "exists" {
+		t.Fatalf("expected all exists on rerun, got %+v", rep2.Collections)
 	}
 }
 
@@ -595,7 +750,8 @@ func TestCollectionRuleNullabilityAndCascadeDeleteOmitEmpty(t *testing.T) {
 		t.Fatalf("expected viewRule: \"\" in JSON, exists=%v val=%v", exists, val)
 	}
 
-	// CanonicalCollections omits cascadeDelete on non-relation fields and keeps cascadeDelete: false on project.
+	// CanonicalCollections omits cascadeDelete on non-relation fields, sets false on memories.project,
+	// true on attachments.memory, protected: true only on file fields, and onlyInt: true only on size.
 	defs := CanonicalCollections("pbc_miaprojects")
 	rawDefs, err := json.Marshal(defs)
 	if err != nil {
@@ -611,12 +767,29 @@ func TestCollectionRuleNullabilityAndCascadeDeleteOmitEmpty(t *testing.T) {
 	for _, d := range decoded {
 		for _, f := range d.Fields {
 			_, hasCascade := f["cascadeDelete"]
+			_, hasProtected := f["protected"]
+			_, hasOnlyInt := f["onlyInt"]
 			if f["type"] == "relation" {
-				if !hasCascade || f["cascadeDelete"] != false {
-					t.Fatalf("collection %s relation field %v expected cascadeDelete: false, got %v", d.Name, f["name"], f["cascadeDelete"])
+				wantCascade := d.Name == "attachments" && f["name"] == "memory"
+				if !hasCascade || f["cascadeDelete"] != wantCascade {
+					t.Fatalf("collection %s relation field %v expected cascadeDelete: %v, got %v", d.Name, f["name"], wantCascade, f["cascadeDelete"])
 				}
 			} else if hasCascade {
 				t.Fatalf("collection %s non-relation field %v should omit cascadeDelete", d.Name, f["name"])
+			}
+			if f["type"] == "file" {
+				if !hasProtected || f["protected"] != true {
+					t.Fatalf("collection %s file field %v expected protected: true, got %v", d.Name, f["name"], f["protected"])
+				}
+			} else if hasProtected {
+				t.Fatalf("collection %s non-file field %v should omit protected", d.Name, f["name"])
+			}
+			if f["type"] == "number" {
+				if !hasOnlyInt || f["onlyInt"] != true {
+					t.Fatalf("collection %s number field %v expected onlyInt: true, got %v", d.Name, f["name"], f["onlyInt"])
+				}
+			} else if hasOnlyInt {
+				t.Fatalf("collection %s non-number field %v should omit onlyInt", d.Name, f["name"])
 			}
 		}
 	}
@@ -851,7 +1024,7 @@ func TestGetMemoriesMultiID(t *testing.T) {
 	if listCalls != 1 {
 		t.Fatalf("expected 1 list call, got %d", listCalls)
 	}
-	if gotQuery.Get("skipTotal") != "1" || gotQuery.Get("expand") != "project" {
+	if gotQuery.Get("skipTotal") != "1" || gotQuery.Get("expand") != memoryExpand {
 		t.Fatalf("unexpected query params: %v", gotQuery)
 	}
 	if gotQuery.Get("filter") != "id = 'm1' || id = 'm2'" {
@@ -867,5 +1040,152 @@ func TestGetMemoriesMultiID(t *testing.T) {
 	// Missing ID returns ExitNotFound.
 	if _, err := c.GetMemories(context.Background(), []string{"m1", "missing"}); domain.ExitCodeOf(err) != domain.ExitNotFound {
 		t.Fatalf("expected ExitNotFound for missing ID, got %v", err)
+	}
+}
+
+func TestAttachmentClientLifecycleAndReauth(t *testing.T) {
+	loginCalls := 0
+	uploadAttempts := 0
+	batchDeletes := 0
+	var lastDownloadToken string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/collections/users/auth-with-password":
+			loginCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "fresh-tok", "record": map[string]any{"id": "u1"}})
+		case r.Method == http.MethodPost && r.URL.Path == attachmentsRecordsPath:
+			uploadAttempts++
+			if r.Header.Get("Authorization") != "fresh-tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "unauthorized"})
+				return
+			}
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if r.FormValue("filename") == "dup.txt" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"message": "Failed to create record.",
+					"data":    map[string]any{"filename": map[string]any{"code": "validation_not_unique", "message": "Value must be unique."}},
+				})
+				return
+			}
+			f, hdr, err := r.FormFile("file")
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = f.Close()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "att_1", "collectionId": "pbc_miaattachments", "memory": r.FormValue("memory"),
+				"file": "stored_" + hdr.Filename, "filename": r.FormValue("filename"),
+				"source_path": r.FormValue("source_path"), "description": r.FormValue("description"),
+				"size": 11, "mime_type": r.FormValue("mime_type"),
+				"created": "2026-12-22 10:00:00.000Z", "updated": "2026-12-22 10:00:00.000Z",
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == attachmentsRecordsPath+"/att_1":
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+				_ = r.ParseMultipartForm(1 << 20)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id": "att_1", "collectionId": "pbc_miaattachments", "memory": "m1",
+					"file": "replaced_note.txt", "filename": r.FormValue("filename"),
+					"source_path": r.FormValue("source_path"), "description": r.FormValue("description"),
+					"size": 8, "mime_type": r.FormValue("mime_type"),
+					"created": "2026-12-22 10:00:00.000Z", "updated": "2026-12-22 11:00:00.000Z",
+				})
+				return
+			}
+			var patch map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&patch)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": "att_1", "collectionId": "pbc_miaattachments", "memory": "m1",
+				"file": "replaced_note.txt", "filename": patch["filename"],
+				"description": patch["description"], "size": 8, "mime_type": "text/plain",
+				"created": "2026-12-22 10:00:00.000Z", "updated": "2026-12-22 12:00:00.000Z",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == filesTokenPath:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "file-tok-123"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/files/pbc_miaattachments/att_1/stored_note.txt":
+			lastDownloadToken = r.URL.Query().Get("token")
+			if lastDownloadToken != "file-tok-123" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte("hello world"))
+		case r.Method == http.MethodPost && r.URL.Path == batchPath:
+			batchDeletes++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode([]pbBatchResponseItem{
+				{Status: http.StatusOK, Body: json.RawMessage(`{}`)},
+				{Status: http.StatusOK, Body: json.RawMessage(`{}`)},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient(srv.URL, WithToken("stale-tok", "config"), WithEnvCredentials("a@b.com", "pw"))
+
+	// 1. Multipart upload retries once after 401 reauth.
+	att, err := c.CreateAttachment(context.Background(), UploadAttachmentInput{
+		MemoryID: "m1", Filename: "note.txt", SourcePath: "docs/note.txt", Description: "first",
+		MimeType: "text/plain", Size: 11, Reader: strings.NewReader("hello world"),
+	})
+	if err != nil {
+		t.Fatalf("CreateAttachment failed: %v", err)
+	}
+	if loginCalls != 1 || uploadAttempts != 2 || att.ID != "att_1" || att.StoredFile != "stored_note.txt" {
+		t.Fatalf("unexpected upload result: login=%d attempts=%d att=%+v", loginCalls, uploadAttempts, att)
+	}
+
+	// 2. Duplicate filename maps to ExitConflict with helpful hint.
+	_, err = c.CreateAttachment(context.Background(), UploadAttachmentInput{
+		MemoryID: "m1", Filename: "dup.txt", MimeType: "text/plain", Size: 3, Reader: strings.NewReader("dup"),
+	})
+	appErr, ok := domain.AsAppError(err)
+	if !ok || appErr.ExitCode != domain.ExitConflict || !strings.Contains(appErr.Hint, "--replace") {
+		t.Fatalf("expected ExitConflict with --replace hint, got %v", err)
+	}
+
+	// 3. Download protected file fetches short-lived token and streams bytes.
+	var dst strings.Builder
+	if err := c.DownloadAttachment(context.Background(), att, "", &dst); err != nil {
+		t.Fatalf("DownloadAttachment failed: %v", err)
+	}
+	if lastDownloadToken != "file-tok-123" || dst.String() != "hello world" {
+		t.Fatalf("unexpected download: tok=%q body=%q", lastDownloadToken, dst.String())
+	}
+
+	// 4. ReplaceAttachment patches in place.
+	rep, err := c.ReplaceAttachment(context.Background(), att.ID, UploadAttachmentInput{
+		Filename: "note.txt", SourcePath: "docs/note.txt", Description: "v2",
+		MimeType: "text/plain", Size: 8, Reader: strings.NewReader("replaced"),
+	}, true)
+	if err != nil || rep.ID != "att_1" || rep.Description != "v2" {
+		t.Fatalf("ReplaceAttachment failed: rep=%+v err=%v", rep, err)
+	}
+
+	// 5. UpdateAttachment updates metadata via JSON PATCH.
+	upd, err := c.UpdateAttachment(context.Background(), att.ID, AttachmentPatch{
+		Filename: strPtr("renamed.txt"), Description: strPtr("meta"),
+	})
+	if err != nil || upd.Filename != "renamed.txt" || upd.Description != "meta" {
+		t.Fatalf("UpdateAttachment failed: upd=%+v err=%v", upd, err)
+	}
+
+	// 6. DeleteAttachments uses /api/batch for multiple IDs.
+	if err := c.DeleteAttachments(context.Background(), []string{"att_1", "att_2"}); err != nil {
+		t.Fatalf("DeleteAttachments failed: %v", err)
+	}
+	if batchDeletes != 1 {
+		t.Fatalf("expected batchDeletes=1, got %d", batchDeletes)
 	}
 }

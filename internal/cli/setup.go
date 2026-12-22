@@ -24,8 +24,8 @@ func newSetupCmd(app *App, opts *GlobalOptions) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "setup",
-		Short: "Bootstrap PocketBase v0.23+ collections (projects, memories) using superuser credentials",
-		Long:  "Authenticates ephemerally against _superusers (never saved to disk), verifies users, creates projects/memories collections idempotently, and optionally creates a regular user account.",
+		Short: "Bootstrap or migrate PocketBase v0.23+ collections (projects, memories, attachments) using superuser credentials",
+		Long:  "Authenticates ephemerally against _superusers (never saved to disk), verifies users, creates or idempotently migrates projects, memories, and attachments collections (preserving existing fields, IDs, and indexes), and optionally creates a regular user account.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			store := app.configStore()

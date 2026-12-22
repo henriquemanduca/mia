@@ -128,6 +128,47 @@ func (f *Formatter) WriteMemoriesDetail(items []domain.Memory) error {
 	return nil
 }
 
+func formatAttachmentCountLabel(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+// FormatByteSize formats a byte count into a compact human-readable string.
+func FormatByteSize(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"KiB", "MiB", "GiB", "TiB"}
+	val := float64(n) / 1024.0
+	for _, u := range units {
+		if val < 1024.0 || u == units[len(units)-1] {
+			return fmt.Sprintf("%.1f %s", val, u)
+		}
+		val /= 1024.0
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
+func writeAttachmentLine(b *strings.Builder, a domain.Attachment) {
+	fmt.Fprintf(b, "- [%s] %s (%s", a.ID, a.Filename, FormatByteSize(a.Size))
+	if a.MimeType != "" {
+		fmt.Fprintf(b, ", %s", a.MimeType)
+	}
+	b.WriteByte(')')
+	if a.SourcePath != "" {
+		fmt.Fprintf(b, " src: %s", a.SourcePath)
+	}
+	if a.Description != "" {
+		fmt.Fprintf(b, " — %s", a.Description)
+	}
+	b.WriteByte('\n')
+}
+
 func (f *Formatter) writeMemoryText(m domain.Memory) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n", m.Title)
@@ -138,7 +179,14 @@ func (f *Formatter) writeMemoryText(m domain.Memory) error {
 	if m.Updated != "" {
 		fmt.Fprintf(&b, " | updated: %s", m.Updated)
 	}
-	b.WriteString("\n---\n")
+	b.WriteByte('\n')
+	if len(m.Attachments) > 0 {
+		fmt.Fprintf(&b, "attachments (%d):\n", len(m.Attachments))
+		for _, a := range m.Attachments {
+			writeAttachmentLine(&b, a)
+		}
+	}
+	b.WriteString("---\n")
 	content := m.ContentValue()
 	b.WriteString(content)
 	if !strings.HasSuffix(content, "\n") {
@@ -166,10 +214,17 @@ func (f *Formatter) WriteMemoryList(res domain.PageResult[domain.Memory], full, 
 			}
 			fmt.Fprintf(&b, "## [%s] (%s) %s\n", m.ID, m.ScopeLabel(), m.Title)
 			if len(m.Tags) > 0 {
-				fmt.Fprintf(&b, "tags: %s | updated: %s\n\n", strings.Join(m.Tags, ", "), m.Updated)
+				fmt.Fprintf(&b, "tags: %s | updated: %s\n", strings.Join(m.Tags, ", "), m.Updated)
 			} else {
-				fmt.Fprintf(&b, "updated: %s\n\n", m.Updated)
+				fmt.Fprintf(&b, "updated: %s\n", m.Updated)
 			}
+			if len(m.Attachments) > 0 {
+				fmt.Fprintf(&b, "attachments (%d):\n", len(m.Attachments))
+				for _, a := range m.Attachments {
+					writeAttachmentLine(&b, a)
+				}
+			}
+			b.WriteByte('\n')
 			c := m.ContentValue()
 			b.WriteString(c)
 			if !strings.HasSuffix(c, "\n") {
@@ -189,6 +244,9 @@ func (f *Formatter) WriteMemoryList(res domain.PageResult[domain.Memory], full, 
 		if len(m.Tags) > 0 {
 			fmt.Fprintf(&b, " [%s]", strings.Join(m.Tags, ", "))
 		}
+		if m.AttachmentCount > 0 {
+			fmt.Fprintf(&b, " (%s)", formatAttachmentCountLabel(m.AttachmentCount))
+		}
 		if m.Updated != "" {
 			fmt.Fprintf(&b, " %s", m.Updated)
 		}
@@ -199,6 +257,117 @@ func (f *Formatter) WriteMemoryList(res domain.PageResult[domain.Memory], full, 
 	}
 	if res.TotalPages > 1 {
 		fmt.Fprintf(&b, "page %d/%d (%d total)\n", res.Page, res.TotalPages, res.TotalItems)
+	}
+	_, err := io.WriteString(f.Out, b.String())
+	return err
+}
+
+// WriteAttachment outputs a single attachment metadata record.
+func (f *Formatter) WriteAttachment(a domain.Attachment) error {
+	if f.JSON {
+		return f.writeJSON(a)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n", a.Filename)
+	fmt.Fprintf(&b, "id: %s | memory: %s | size: %s", a.ID, a.MemoryID, FormatByteSize(a.Size))
+	if a.MimeType != "" {
+		fmt.Fprintf(&b, " | mime: %s", a.MimeType)
+	}
+	if a.Updated != "" {
+		fmt.Fprintf(&b, " | updated: %s", a.Updated)
+	}
+	b.WriteByte('\n')
+	if a.SourcePath != "" {
+		fmt.Fprintf(&b, "source_path: %s\n", a.SourcePath)
+	}
+	if a.Description != "" {
+		fmt.Fprintf(&b, "description: %s\n", a.Description)
+	}
+	_, err := io.WriteString(f.Out, b.String())
+	return err
+}
+
+// WriteAttachments outputs one or more attachment records (e.g. after upload).
+func (f *Formatter) WriteAttachments(items []domain.Attachment) error {
+	if f.JSON {
+		if items == nil {
+			items = []domain.Attachment{}
+		}
+		return f.writeJSON(items)
+	}
+	if len(items) == 0 {
+		_, err := io.WriteString(f.Out, "No attachments.\n")
+		return err
+	}
+	if len(items) == 1 {
+		return f.WriteAttachment(items[0])
+	}
+	var b strings.Builder
+	for _, a := range items {
+		writeAttachmentLine(&b, a)
+	}
+	_, err := io.WriteString(f.Out, b.String())
+	return err
+}
+
+// WriteAttachmentList outputs a paginated list of attachments.
+func (f *Formatter) WriteAttachmentList(res domain.PageResult[domain.Attachment]) error {
+	if f.JSON {
+		return f.writeJSON(res)
+	}
+	if len(res.Items) == 0 {
+		_, err := io.WriteString(f.Out, "No attachments found.\n")
+		return err
+	}
+	var b strings.Builder
+	for _, a := range res.Items {
+		fmt.Fprintf(&b, "- [%s] %s (%s", a.ID, a.Filename, FormatByteSize(a.Size))
+		if a.MimeType != "" {
+			fmt.Fprintf(&b, ", %s", a.MimeType)
+		}
+		b.WriteByte(')')
+		if a.SourcePath != "" {
+			fmt.Fprintf(&b, " src: %s", a.SourcePath)
+		}
+		if a.Description != "" {
+			fmt.Fprintf(&b, " — %s", a.Description)
+		}
+		if a.Updated != "" {
+			fmt.Fprintf(&b, " %s", a.Updated)
+		}
+		b.WriteByte('\n')
+	}
+	if res.TotalPages > 1 {
+		fmt.Fprintf(&b, "page %d/%d (%d total)\n", res.Page, res.TotalPages, res.TotalItems)
+	}
+	_, err := io.WriteString(f.Out, b.String())
+	return err
+}
+
+// WriteDownloadResult outputs a single download result summary.
+func (f *Formatter) WriteDownloadResult(r domain.DownloadResult) error {
+	if f.JSON {
+		return f.writeJSON(r)
+	}
+	_, err := fmt.Fprintf(f.Out, "downloaded %s (%s) -> %s\n", r.Filename, FormatByteSize(r.Size), r.Path)
+	return err
+}
+
+// WriteDownloadResults outputs batch download results.
+func (f *Formatter) WriteDownloadResults(items []domain.DownloadResult) error {
+	if f.JSON {
+		if items == nil {
+			items = []domain.DownloadResult{}
+		}
+		return f.writeJSON(items)
+	}
+	if len(items) == 0 {
+		_, err := io.WriteString(f.Out, "No attachments found.\n")
+		return err
+	}
+	var b strings.Builder
+	for _, r := range items {
+		fmt.Fprintf(&b, "downloaded %s (%s) -> %s\n", r.Filename, FormatByteSize(r.Size), r.Path)
 	}
 	_, err := io.WriteString(f.Out, b.String())
 	return err

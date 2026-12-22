@@ -87,7 +87,10 @@ func BuildMemoryFilter(projectID string, scope domain.ScopeKind, tags []string, 
 
 	for _, tok := range TokenizeQuery(query) {
 		esc := EscapeLikeFilterValue(tok)
-		clauses = append(clauses, fmt.Sprintf("(title ~ '%s' || content ~ '%s' || tags ~ '%s')", esc, esc, esc))
+		clauses = append(clauses, fmt.Sprintf(
+			"(title ~ '%s' || content ~ '%s' || tags ~ '%s' || attachments_via_memory.filename ~ '%s' || attachments_via_memory.description ~ '%s' || attachments_via_memory.source_path ~ '%s')",
+			esc, esc, esc, esc, esc, esc,
+		))
 	}
 
 	return strings.Join(clauses, " && ")

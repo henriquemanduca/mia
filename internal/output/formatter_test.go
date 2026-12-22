@@ -133,3 +133,109 @@ func TestFormatterGetRawAndError(t *testing.T) {
 		t.Fatalf("unexpected error JSON: %+v", parsed)
 	}
 }
+
+func TestFormatterAttachmentsAndByteSize(t *testing.T) {
+	if got := FormatByteSize(0); got != "0 B" {
+		t.Fatalf("FormatByteSize(0) = %q", got)
+	}
+	if got := FormatByteSize(512); got != "512 B" {
+		t.Fatalf("FormatByteSize(512) = %q", got)
+	}
+	if got := FormatByteSize(2048); got != "2.0 KiB" {
+		t.Fatalf("FormatByteSize(2048) = %q", got)
+	}
+	if got := FormatByteSize(1536 * 1024); got != "1.5 MiB" {
+		t.Fatalf("FormatByteSize(1.5 MiB) = %q", got)
+	}
+
+	att := domain.Attachment{
+		ID:          "att_1",
+		MemoryID:    "m1",
+		Filename:    "memory.go",
+		SourcePath:  "internal/cli/memory.go",
+		Description: "CLI snapshot",
+		Size:        4096,
+		MimeType:    "text/plain",
+		Updated:     "2026-12-22T10:00:00Z",
+	}
+
+	// Memory list shows compact file count only when AttachmentCount > 0.
+	page := domain.PageResult[domain.Memory]{
+		Items: []domain.Memory{
+			{ID: "m1", ProjectSlug: "mia", Title: "With one", Tags: []string{"doc"}, AttachmentCount: 1, Updated: "2026-12-22T10:00:00Z"},
+			{ID: "m2", ProjectSlug: "mia", Title: "With two", Tags: []string{}, AttachmentCount: 2, Updated: "2026-12-22T09:00:00Z"},
+			{ID: "m3", ProjectSlug: "mia", Title: "No files", Tags: []string{}, AttachmentCount: 0, Updated: "2026-12-22T08:00:00Z"},
+		},
+		Page: 1, PerPage: 20, TotalItems: 3, TotalPages: 1,
+	}
+	var out bytes.Buffer
+	f := NewFormatter(&out, &bytes.Buffer{}, false)
+	if err := f.WriteMemoryList(page, false, false); err != nil {
+		t.Fatalf("WriteMemoryList: %v", err)
+	}
+	text := out.String()
+	if !strings.Contains(text, "- [m1] (mia) With one [doc] (1 file) 2026-12-22T10:00:00Z") {
+		t.Fatalf("missing (1 file):\n%s", text)
+	}
+	if !strings.Contains(text, "- [m2] (mia) With two (2 files) 2026-12-22T09:00:00Z") {
+		t.Fatalf("missing (2 files):\n%s", text)
+	}
+	if !strings.Contains(text, "- [m3] (mia) No files 2026-12-22T08:00:00Z") {
+		t.Fatalf("unexpected file count on 0 attachments:\n%s", text)
+	}
+
+	// JSON list includes attachment_count.
+	out.Reset()
+	jf := NewFormatter(&out, &bytes.Buffer{}, true)
+	if err := jf.WriteMemoryList(page, false, false); err != nil {
+		t.Fatalf("WriteMemoryList json: %v", err)
+	}
+	if !strings.Contains(out.String(), `"attachment_count": 2`) {
+		t.Fatalf("missing attachment_count in JSON:\n%s", out.String())
+	}
+
+	// Memory get renders attachments in text mode, omits them in --raw mode.
+	mem := domain.Memory{
+		ID: "m1", ProjectSlug: "mia", Title: "Doc", Content: strPtr("body text"),
+		AttachmentCount: 1, Attachments: []domain.Attachment{att}, Updated: "2026-12-22T10:00:00Z",
+	}
+	out.Reset()
+	if err := f.WriteMemory(mem, false); err != nil {
+		t.Fatalf("WriteMemory text: %v", err)
+	}
+	if !strings.Contains(out.String(), "attachments (1):") || !strings.Contains(out.String(), "src: internal/cli/memory.go") || !strings.Contains(out.String(), "— CLI snapshot") {
+		t.Fatalf("unexpected memory text with attachments:\n%s", out.String())
+	}
+	out.Reset()
+	if err := f.WriteMemory(mem, true); err != nil {
+		t.Fatalf("WriteMemory raw: %v", err)
+	}
+	if out.String() != "body text" {
+		t.Fatalf("raw mode leaked attachments: %q", out.String())
+	}
+
+	// WriteAttachment / WriteAttachmentList / WriteDownloadResults.
+	out.Reset()
+	if err := f.WriteAttachment(att); err != nil {
+		t.Fatalf("WriteAttachment: %v", err)
+	}
+	if !strings.Contains(out.String(), "# memory.go") || !strings.Contains(out.String(), "4.0 KiB") {
+		t.Fatalf("unexpected WriteAttachment output:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := f.WriteAttachmentList(domain.PageResult[domain.Attachment]{Items: []domain.Attachment{att}, Page: 1, PerPage: 50, TotalItems: 1, TotalPages: 1}); err != nil {
+		t.Fatalf("WriteAttachmentList: %v", err)
+	}
+	if !strings.Contains(out.String(), "[att_1] memory.go (4.0 KiB, text/plain)") {
+		t.Fatalf("unexpected WriteAttachmentList output:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := f.WriteDownloadResults([]domain.DownloadResult{{ID: "att_1", MemoryID: "m1", Filename: "memory.go", Path: "/tmp/memory.go", Size: 4096}}); err != nil {
+		t.Fatalf("WriteDownloadResults: %v", err)
+	}
+	if !strings.Contains(out.String(), "downloaded memory.go (4.0 KiB) -> /tmp/memory.go") {
+		t.Fatalf("unexpected WriteDownloadResults output:\n%s", out.String())
+	}
+}

@@ -56,6 +56,23 @@ mia add --global --title "Go error wrapping rule" \
 mia update <mem_id> --title "Updated title" --add-tag verified --remove-tag draft
 ```
 
+### Manage file attachments
+
+```bash
+# Attach when creating or updating a memory
+mia add --title "Architecture diagram" --content "Current v2 layout." --attach docs/arch.pdf
+mia update <mem_id> --attach docs/arch.pdf --replace
+
+# Direct attachment commands (aliases: att, file)
+mia attachment add <mem_id> path/to/file --description "short note"
+mia attachment list <mem_id>
+mia attachment get <att_id> -o ./downloads/
+mia attachment get <att_id> --stdout
+mia attachment get --memory <mem_id> -o ./downloads/ --force
+mia attachment update <att_id> --name "new-name.ext" --description "updated"
+mia attachment delete <att_id>
+```
+
 ### Check project binding
 
 ```bash
@@ -71,5 +88,5 @@ mia init <slug> --create
 - `2`: invalid flags, missing scope, or validation error — inspect `stderr` and fix the invocation
 - `3`: missing/expired auth token — ask user to run `mia auth login` (or ensure `MIA_EMAIL`/`MIA_PASSWORD` are configured)
 - `4`: record or project slug not found
-- `5`: conflict (e.g., duplicate project slug, project has linked memories — use `--orphan` or `--force` only when explicitly requested)
+- `5`: conflict (e.g., duplicate project slug, project has linked memories — use `--orphan` or `--force` only when explicitly requested, duplicate attachment filename — use `--replace` or `--name`, destination file already exists — use `--force`)
 - `6`: PocketBase server unreachable / timeout / 5xx

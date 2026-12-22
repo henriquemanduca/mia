@@ -14,12 +14,13 @@ import (
 
 func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	var (
-		title   string
-		content string
-		file    string
-		tagsRaw []string
-		project string
-		global  bool
+		title       string
+		content     string
+		file        string
+		tagsRaw     []string
+		attachPaths []string
+		project     string
+		global      bool
 	)
 
 	cmd := &cobra.Command{
@@ -57,6 +58,14 @@ func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				return err
 			}
 
+			var prepared []preparedAttachment
+			if len(attachPaths) > 0 {
+				prepared, err = prepareAttachments(cwd, attachPaths, "", "", "", false, false)
+				if err != nil {
+					return err
+				}
+			}
+
 			client, _, err := app.newAuthenticatedClient(cmd.Context(), opts)
 			if err != nil {
 				return err
@@ -80,6 +89,37 @@ func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
+
+			if len(prepared) > 0 {
+				uploaded := make([]domain.Attachment, 0, len(prepared))
+				for _, prep := range prepared {
+					att, err := uploadPreparedAttachment(cmd.Context(), client, mem.ID, prep, false, false)
+					if err != nil {
+						hint := fmt.Sprintf("retry with: mia attachment add %s %s", mem.ID, prep.OriginalArg)
+						msg := fmt.Sprintf("memory %s was created, but failed to attach %q: %v", mem.ID, prep.Filename, err)
+						if appErr, ok := domain.AsAppError(err); ok {
+							return &domain.AppError{
+								ExitCode: appErr.ExitCode,
+								Code:     appErr.Code,
+								Message:  msg,
+								Hint:     hint,
+								Err:      err,
+							}
+						}
+						return &domain.AppError{
+							ExitCode: domain.ExitCodeOf(err),
+							Code:     "attachment_upload_failed",
+							Message:  msg,
+							Hint:     hint,
+							Err:      err,
+						}
+					}
+					uploaded = append(uploaded, att)
+				}
+				mem.Attachments = uploaded
+				mem.AttachmentCount = len(uploaded)
+			}
+
 			return app.formatter(opts).WriteMemory(mem, false)
 		},
 	}
@@ -89,6 +129,7 @@ func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	f.StringVar(&content, "content", "", "Memory content as plain text")
 	f.StringVar(&file, "file", "", "Read memory content from file path (or '-' for stdin)")
 	f.StringSliceVar(&tagsRaw, "tag", nil, "Tag (repeatable or comma-separated)")
+	f.StringArrayVar(&attachPaths, "attach", nil, "Attach file(s) to the new memory (repeatable)")
 	f.StringVarP(&project, "project", "p", "", "Target project slug")
 	f.BoolVar(&global, "global", false, "Store as a global memory (no project)")
 	return cmd
@@ -210,6 +251,7 @@ func newMemoryQueryCmd(app *App, opts *GlobalOptions, use, short string, require
 					res.Items[i].Snippet = output.ExtractSnippet(res.Items[i].ContentValue(), query, output.DefaultSnippetMaxLen)
 					// Keep wire/JSON lean when user requested --snippet (not --full).
 					res.Items[i].Content = nil
+					res.Items[i].Attachments = nil
 				}
 			}
 
@@ -240,6 +282,8 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 		tagsRaw      string
 		addTagsRaw   []string
 		remTagsRaw   []string
+		attachPaths  []string
+		replace      bool
 		project      string
 		global       bool
 	)
@@ -253,6 +297,9 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 			id := args[0]
 			if global && cmd.Flags().Changed("project") {
 				return domain.NewUsageError("--project and --global cannot be used together")
+			}
+			if replace && len(attachPaths) == 0 {
+				return domain.NewUsageError("--replace requires --attach")
 			}
 
 			tagsSet := cmd.Flags().Changed("tags")
@@ -290,13 +337,26 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				patch.Tags = &normalized
 			}
 
+			var prepared []preparedAttachment
+			if len(attachPaths) > 0 {
+				cwd, err := app.Getwd()
+				if err != nil {
+					return fmt.Errorf("get working directory: %w", err)
+				}
+				prepared, err = prepareAttachments(cwd, attachPaths, "", "", "", false, false)
+				if err != nil {
+					return err
+				}
+			}
+
 			hasTagDelta := len(addTagsRaw) > 0 || len(remTagsRaw) > 0
 			hasMove := global || cmd.Flags().Changed("project")
+			hasAttach := len(prepared) > 0
 
-			if patch.Title == nil && patch.Content == nil && patch.Tags == nil && !hasTagDelta && !hasMove {
+			if patch.Title == nil && patch.Content == nil && patch.Tags == nil && !hasTagDelta && !hasMove && !hasAttach {
 				return domain.NewUsageError(
 					"no fields specified to update",
-					"pass one or more of --title, --content, --file, --content-stdin, --tags, --add-tag, --remove-tag, --project, or --global",
+					"pass one or more of --title, --content, --file, --content-stdin, --tags, --add-tag, --remove-tag, --attach, --project, or --global",
 				)
 			}
 
@@ -337,10 +397,32 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				patch.ProjectID = &projID
 			}
 
-			updated, err := client.UpdateMemory(cmd.Context(), id, patch)
-			if err != nil {
-				return err
+			var updated domain.Memory
+			if patch.Title != nil || patch.Content != nil || patch.Tags != nil || patch.ProjectID != nil {
+				updated, err = client.UpdateMemory(cmd.Context(), id, patch)
+				if err != nil {
+					return err
+				}
+			} else {
+				// Attachment-only update: verify memory exists before uploading.
+				updated, err = client.GetMemory(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
 			}
+
+			if hasAttach {
+				for _, prep := range prepared {
+					if _, err := uploadPreparedAttachment(cmd.Context(), client, id, prep, replace, false); err != nil {
+						return err
+					}
+				}
+				updated, err = client.GetMemory(cmd.Context(), id)
+				if err != nil {
+					return err
+				}
+			}
+
 			return app.formatter(opts).WriteMemory(updated, false)
 		},
 	}
@@ -353,6 +435,8 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	f.StringVar(&tagsRaw, "tags", "", "Replace all tags (comma-separated)")
 	f.StringSliceVar(&addTagsRaw, "add-tag", nil, "Add tag(s) (repeatable or comma-separated)")
 	f.StringSliceVar(&remTagsRaw, "remove-tag", nil, "Remove tag(s) (repeatable or comma-separated)")
+	f.StringArrayVar(&attachPaths, "attach", nil, "Attach file(s) to the memory (repeatable)")
+	f.BoolVar(&replace, "replace", false, "Overwrite existing attachment with the same filename in place (with --attach)")
 	f.StringVarP(&project, "project", "p", "", "Move memory to another project slug")
 	f.BoolVar(&global, "global", false, "Move memory to global scope (no project)")
 	return cmd
