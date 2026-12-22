@@ -10,7 +10,7 @@ See [docs/spec.md](docs/spec.md) for the full technical specification and [SKILL
 
 ```bash
 make build      # outputs ./bin/mia
-make install    # installs mia into $GOPATH/bin
+make install    # installs mia into ~/.local/bin (override with INSTALL_DIR=...)
 ```
 
 ## Quick Start

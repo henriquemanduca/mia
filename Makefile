@@ -1,6 +1,7 @@
-BINARY   := mia
-BIN_DIR  := bin
-CMD_PATH := ./cmd/mia
+BINARY      := mia
+BIN_DIR     := bin
+INSTALL_DIR ?= $(HOME)/.local/bin
+CMD_PATH    := ./cmd/mia
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
@@ -13,8 +14,9 @@ build:
 	@mkdir -p $(BIN_DIR)
 	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/$(BINARY) $(CMD_PATH)
 
-install:
-	go install -trimpath -ldflags "$(LDFLAGS)" $(CMD_PATH)
+install: build
+	@mkdir -p "$(INSTALL_DIR)"
+	install -m 0755 "$(BIN_DIR)/$(BINARY)" "$(INSTALL_DIR)/$(BINARY)"
 
 install-skill:
 	@mkdir -p $(HOME)/.agents/skills/mia

@@ -31,4 +31,4 @@
 ## Rules
 
 - Do not load the whole codebase; follow [map/AGENTS.md](map/AGENTS.md) to load only the cards and source files your change touches.
-- External consumers of this repo: `~/.agents/skills/mia/SKILL.md` (via `make install-skill`) and `$GOPATH/bin/mia` (via `make install`).
+- External consumers of this repo: `~/.agents/skills/mia/SKILL.md` (via `make install-skill`) and `~/.local/bin/mia` (via `make install`).

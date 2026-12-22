@@ -40,7 +40,7 @@ The dependency-injected CLI runtime (`cli.App`, `cli.GlobalOptions`, `cli.NewRoo
 
 | Surface | Role |
 | --- | --- |
-| `$GOPATH/bin/mia` (built via `make build` / `make install`) | external CLI binary |
+| `~/.local/bin/mia` (built via `make build` / `make install`) | external CLI binary |
 | `internal/cli/cli_test.go` | drives `cli.Execute` in-process |
 
 ## See
