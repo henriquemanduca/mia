@@ -580,4 +580,15 @@ func TestEndToEndCLIWorkflow(t *testing.T) {
 	if code != domain.ExitOK || !strings.Contains(out, "status: unauthenticated") {
 		t.Fatalf("expected unauthenticated after logout, got (%d) %s", code, out)
 	}
+
+	// 14. Wrong password on login returns ExitAuth (3), not ExitUsage (2).
+	code, _, errOut = runner.run(t, "wrongpass\n", false, "--json",
+		"auth", "login", "--email", "agent@example.com", "--password-stdin",
+	)
+	if code != domain.ExitAuth {
+		t.Fatalf("expected ExitAuth (3) for wrong password, got %d (stderr: %s)", code, errOut)
+	}
+	if !strings.Contains(errOut, `"auth_error"`) {
+		t.Fatalf("expected JSON auth_error on stderr for wrong password, got: %s", errOut)
+	}
 }

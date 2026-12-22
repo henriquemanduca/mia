@@ -26,11 +26,11 @@ type pbCollection struct {
 	Name       string    `json:"name"`
 	Type       string    `json:"type"`
 	System     bool      `json:"system"`
-	ListRule   string    `json:"listRule"`
-	ViewRule   string    `json:"viewRule"`
-	CreateRule string    `json:"createRule"`
-	UpdateRule string    `json:"updateRule"`
-	DeleteRule string    `json:"deleteRule"`
+	ListRule   *string   `json:"listRule"`
+	ViewRule   *string   `json:"viewRule"`
+	CreateRule *string   `json:"createRule"`
+	UpdateRule *string   `json:"updateRule"`
+	DeleteRule *string   `json:"deleteRule"`
 	Fields     []pbField `json:"fields"`
 	Indexes    []string  `json:"indexes,omitempty"`
 }
@@ -45,10 +45,14 @@ type pbField struct {
 	Pattern       string `json:"pattern,omitempty"`
 	CollectionID  string `json:"collectionId,omitempty"`
 	MaxSelect     int    `json:"maxSelect,omitempty"`
-	CascadeDelete bool   `json:"cascadeDelete"`
+	CascadeDelete *bool  `json:"cascadeDelete,omitempty"`
 	OnCreate      bool   `json:"onCreate,omitempty"`
 	OnUpdate      bool   `json:"onUpdate,omitempty"`
 }
+
+func strPtr(s string) *string { return &s }
+
+func boolPtr(b bool) *bool { return &b }
 
 // CanonicalCollections returns the PocketBase v0.23+ collection definitions used by mia.
 func CanonicalCollections(projectsCollectionID string) []pbCollection {
@@ -61,11 +65,11 @@ func CanonicalCollections(projectsCollectionID string) []pbCollection {
 			Name:       "projects",
 			Type:       "base",
 			System:     false,
-			ListRule:   authRule,
-			ViewRule:   authRule,
-			CreateRule: authRule,
-			UpdateRule: authRule,
-			DeleteRule: authRule,
+			ListRule:   strPtr(authRule),
+			ViewRule:   strPtr(authRule),
+			CreateRule: strPtr(authRule),
+			UpdateRule: strPtr(authRule),
+			DeleteRule: strPtr(authRule),
 			Fields: []pbField{
 				{Name: "slug", Type: "text", Required: true, Min: 1, Max: 64, Pattern: `^[a-z0-9]+(?:-[a-z0-9]+)*$`},
 				{Name: "name", Type: "text", Max: 120},
@@ -82,13 +86,13 @@ func CanonicalCollections(projectsCollectionID string) []pbCollection {
 			Name:       "memories",
 			Type:       "base",
 			System:     false,
-			ListRule:   authRule,
-			ViewRule:   authRule,
-			CreateRule: authRule,
-			UpdateRule: authRule,
-			DeleteRule: authRule,
+			ListRule:   strPtr(authRule),
+			ViewRule:   strPtr(authRule),
+			CreateRule: strPtr(authRule),
+			UpdateRule: strPtr(authRule),
+			DeleteRule: strPtr(authRule),
 			Fields: []pbField{
-				{Name: "project", Type: "relation", Required: false, CollectionID: projectsCollectionID, MaxSelect: 1, CascadeDelete: false},
+				{Name: "project", Type: "relation", Required: false, CollectionID: projectsCollectionID, MaxSelect: 1, CascadeDelete: boolPtr(false)},
 				{Name: "title", Type: "text", Required: true, Min: 1, Max: 255},
 				{Name: "content", Type: "text", Required: true, Max: domain.MaxContentBytes},
 				{Name: "tags", Type: "json", MaxSize: 65536},

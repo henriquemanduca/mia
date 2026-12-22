@@ -176,15 +176,16 @@ type authMode int
 
 const (
 	authModeNone authMode = iota + 1
+	authModeLogin
 	authModeUser
 	authModeExplicitToken
 )
 
 type pbErrorResponse struct {
-	Code    int                           `json:"code"`
-	Status  int                           `json:"status"`
-	Message string                        `json:"message"`
-	Data    map[string]pbFieldErrorDetail `json:"data"`
+	Status  int                        `json:"status"`
+	Message string                     `json:"message"`
+	MFAID   string                     `json:"mfaId"`
+	Data    map[string]json.RawMessage `json:"data"`
 }
 
 type pbFieldErrorDetail struct {
@@ -286,7 +287,7 @@ func (c *Client) doJSONWithRetry(
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return mapHTTPError(resp.StatusCode, raw, mode)
+		return mapHTTPError(resp.StatusCode, raw, mode, resp.Header.Get("Retry-After"))
 	}
 
 	if respBody == nil || resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(raw)) == 0 {
@@ -299,7 +300,69 @@ func (c *Client) doJSONWithRetry(
 	return nil
 }
 
-func mapHTTPError(status int, raw []byte, mode authMode) error {
+const maxErrorDataDepth = 8
+
+func flattenPBErrorData(prefix string, raw map[string]json.RawMessage, parts *[]string, isUnique *bool, depth int) {
+	if len(raw) == 0 || depth > maxErrorDataDepth {
+		return
+	}
+	keys := make([]string, 0, len(raw))
+	for k := range raw {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	for _, k := range keys {
+		fullKey := k
+		if prefix != "" {
+			fullKey = prefix + "." + k
+		}
+		val := bytes.TrimSpace(raw[k])
+		if len(val) == 0 || bytes.Equal(val, []byte("null")) {
+			continue
+		}
+
+		var detail pbFieldErrorDetail
+		if err := json.Unmarshal(val, &detail); err == nil && (detail.Code != "" || detail.Message != "") {
+			if detail.Code == "validation_not_unique" {
+				*isUnique = true
+			}
+			if detail.Message != "" {
+				*parts = append(*parts, fmt.Sprintf("%s: %s", fullKey, detail.Message))
+			} else if detail.Code != "" {
+				*parts = append(*parts, fmt.Sprintf("%s: %s", fullKey, detail.Code))
+			}
+			continue
+		}
+
+		if depth >= maxErrorDataDepth {
+			continue
+		}
+
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(val, &nested); err == nil && len(nested) > 0 {
+			flattenPBErrorData(fullKey, nested, parts, isUnique, depth+1)
+			continue
+		}
+
+		var arr []json.RawMessage
+		if err := json.Unmarshal(val, &arr); err == nil && len(arr) > 0 {
+			indexed := make(map[string]json.RawMessage, len(arr))
+			for i, item := range arr {
+				indexed[fmt.Sprintf("%d", i)] = item
+			}
+			flattenPBErrorData(fullKey, indexed, parts, isUnique, depth+1)
+			continue
+		}
+
+		var str string
+		if err := json.Unmarshal(val, &str); err == nil && str != "" {
+			*parts = append(*parts, fmt.Sprintf("%s: %s", fullKey, str))
+		}
+	}
+}
+
+func mapHTTPError(status int, raw []byte, mode authMode, retryAfter string) error {
 	var pbErr pbErrorResponse
 	_ = json.Unmarshal(raw, &pbErr)
 
@@ -310,6 +373,12 @@ func mapHTTPError(status int, raw []byte, mode authMode) error {
 
 	switch status {
 	case http.StatusUnauthorized:
+		if strings.TrimSpace(pbErr.MFAID) != "" {
+			return domain.NewAuthError(
+				"multi-factor authentication (MFA) is required by this collection",
+				"disable MFA for this non-interactive account or use an impersonated token via MIA_TOKEN",
+			)
+		}
 		if mode == authModeExplicitToken {
 			return domain.NewAuthError(msg, "check superuser email and password")
 		}
@@ -318,6 +387,18 @@ func mapHTTPError(status int, raw []byte, mode authMode) error {
 			"run 'mia auth login' or set MIA_EMAIL and MIA_PASSWORD",
 		)
 	case http.StatusForbidden:
+		if mode == authModeLogin {
+			return domain.NewAuthError(
+				fmt.Sprintf("authentication denied: %s", msg),
+				"verify password auth is enabled and check Superuser IPs whitelist or collection authRule",
+			)
+		}
+		if mode == authModeExplicitToken {
+			return domain.NewAuthError(
+				fmt.Sprintf("access denied: %s", msg),
+				"verify superuser permissions and Superuser IPs whitelist in PocketBase settings",
+			)
+		}
 		return domain.NewAuthError(
 			fmt.Sprintf("access denied: %s", msg),
 			"verify the authenticated account has access to this collection",
@@ -325,34 +406,33 @@ func mapHTTPError(status int, raw []byte, mode authMode) error {
 	case http.StatusNotFound:
 		return domain.NewNotFoundError(msg)
 	case http.StatusBadRequest:
-		if len(pbErr.Data) > 0 {
-			keys := make([]string, 0, len(pbErr.Data))
-			for k := range pbErr.Data {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-
-			var parts []string
-			isUnique := false
-			for _, k := range keys {
-				detail := pbErr.Data[k]
-				if detail.Code == "validation_not_unique" {
-					isUnique = true
-				}
-				if detail.Message != "" {
-					parts = append(parts, fmt.Sprintf("%s: %s", k, detail.Message))
-				} else if detail.Code != "" {
-					parts = append(parts, fmt.Sprintf("%s: %s", k, detail.Code))
-				}
-			}
-			if len(parts) > 0 {
-				msg = fmt.Sprintf("%s (%s)", msg, strings.Join(parts, "; "))
-			}
-			if isUnique {
-				return domain.NewConflictError(msg)
-			}
+		var parts []string
+		isUnique := false
+		flattenPBErrorData("", pbErr.Data, &parts, &isUnique, 0)
+		if mode == authModeLogin && len(parts) == 0 {
+			return domain.NewAuthError(
+				fmt.Sprintf("authentication failed: %s", msg),
+				"check email and password",
+			)
+		}
+		if len(parts) > 0 {
+			msg = fmt.Sprintf("%s (%s)", msg, strings.Join(parts, "; "))
+		}
+		if isUnique {
+			return domain.NewConflictError(msg)
 		}
 		return domain.NewUsageError(msg)
+	case http.StatusTooManyRequests:
+		hint := "wait briefly and retry, or adjust PocketBase rate limit rules"
+		if ra := strings.TrimSpace(retryAfter); ra != "" {
+			hint = fmt.Sprintf("retry after %s; %s", ra, hint)
+		}
+		return &domain.AppError{
+			ExitCode: domain.ExitNetwork,
+			Code:     "rate_limited",
+			Message:  fmt.Sprintf("rate limit exceeded: %s", msg),
+			Hint:     hint,
+		}
 	default:
 		if status >= 500 {
 			return domain.NewNetworkError(fmt.Sprintf("server error (%d): %s", status, msg), nil)

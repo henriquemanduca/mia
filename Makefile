@@ -7,7 +7,7 @@ COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-.PHONY: build install test test-race vet fmt clean
+.PHONY: build install install-skill test test-race vet fmt clean
 
 build:
 	@mkdir -p $(BIN_DIR)
@@ -15,6 +15,10 @@ build:
 
 install:
 	go install -trimpath -ldflags "$(LDFLAGS)" $(CMD_PATH)
+
+install-skill:
+	@mkdir -p $(HOME)/.agents/skills/mia
+	cp SKILL.md $(HOME)/.agents/skills/mia/SKILL.md
 
 test:
 	go test ./...

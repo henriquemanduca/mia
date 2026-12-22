@@ -15,6 +15,27 @@ func TestEscapeFilterValue(t *testing.T) {
 	}
 }
 
+func TestEscapeLikeFilterValue(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{`plain`, `plain`},
+		{`100%`, `100\\%`},
+		{`a_b`, `a\\_b`},
+		{`a_b%c`, `a\\_b\\%c`},
+		{`foo\bar`, `foo\\\\bar`},
+		{`foo\%bar`, `foo\\\\\\%bar`},
+		{`O'Reilly`, `O\'Reilly`},
+		{`foo\'bar`, `foo\\\\\'bar`},
+	}
+	for _, tc := range tests {
+		if got := EscapeLikeFilterValue(tc.in); got != tc.want {
+			t.Errorf("EscapeLikeFilterValue(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestTokenizeQuery(t *testing.T) {
 	got := TokenizeQuery(`  pocketbase "auth refresh"  jwt  `)
 	want := []string{"pocketbase", "auth refresh", "jwt"}
@@ -51,5 +72,8 @@ func TestBuildMemoryFilter(t *testing.T) {
 	}
 	if esc := BuildMemoryFilter("", domain.ScopeAll, nil, "O'Reilly"); esc != `(title ~ 'O\'Reilly' || content ~ 'O\'Reilly' || tags ~ 'O\'Reilly')` {
 		t.Fatalf("escaped query filter = %q", esc)
+	}
+	if like := BuildMemoryFilter("", domain.ScopeAll, []string{"my_tag"}, `100% a_b c\d`); like != `tags ~ '"my\\_tag"' && (title ~ '100\\%' || content ~ '100\\%' || tags ~ '100\\%') && (title ~ 'a\\_b' || content ~ 'a\\_b' || tags ~ 'a\\_b') && (title ~ 'c\\\\d' || content ~ 'c\\\\d' || tags ~ 'c\\\\d')` {
+		t.Fatalf("like-escaped filter = %q", like)
 	}
 }
