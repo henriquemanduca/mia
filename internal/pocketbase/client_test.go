@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -618,5 +619,253 @@ func TestCollectionRuleNullabilityAndCascadeDeleteOmitEmpty(t *testing.T) {
 				t.Fatalf("collection %s non-relation field %v should omit cascadeDelete", d.Name, f["name"])
 			}
 		}
+	}
+}
+
+func TestBatchOperationsAndFallback(t *testing.T) {
+	// 1. Batch enabled: 55 items split into 2 batch requests (50 + 5), skipTotal=1 on list queries.
+	var (
+		batchSizes     []int
+		batchMethods   []string
+		listSkipTotals []string
+		slugSkipTotal  string
+		seqDeletes     []string
+		remaining      = map[string]bool{}
+	)
+	for i := 1; i <= 55; i++ {
+		remaining[fmt.Sprintf("m%02d", i)] = true
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == projectsRecordsPath:
+			slugSkipTotal = r.URL.Query().Get("skipTotal")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"page": 1, "perPage": 1, "totalItems": -1, "totalPages": -1,
+				"items": []map[string]any{{"id": "p1", "slug": "mia", "created": "2026-12-20 10:00:00.000Z", "updated": "2026-12-20 10:00:00.000Z"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == memoriesRecordsPath:
+			listSkipTotals = append(listSkipTotals, r.URL.Query().Get("skipTotal"))
+			var items []map[string]any
+			ids := make([]string, 0, len(remaining))
+			for id := range remaining {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			for _, id := range ids {
+				items = append(items, map[string]any{"id": id})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"page": 1, "perPage": 500, "totalItems": -1, "totalPages": -1, "items": items,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == batchPath:
+			var payload struct {
+				Requests []pbBatchRequest `json:"requests"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			batchSizes = append(batchSizes, len(payload.Requests))
+			res := make([]pbBatchResponseItem, 0, len(payload.Requests))
+			for _, req := range payload.Requests {
+				batchMethods = append(batchMethods, req.Method)
+				id := strings.TrimPrefix(req.URL, memoriesRecordsPath+"/")
+				if req.Method == http.MethodDelete || req.Method == http.MethodPatch {
+					delete(remaining, id)
+				}
+				res = append(res, pbBatchResponseItem{Status: http.StatusOK, Body: json.RawMessage(`{}`)})
+			}
+			_ = json.NewEncoder(w).Encode(res)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient(srv.URL, WithToken("tok", "env"))
+	if _, err := c.GetProjectBySlug(context.Background(), "mia"); err != nil {
+		t.Fatalf("GetProjectBySlug failed: %v", err)
+	}
+	if slugSkipTotal != "1" {
+		t.Fatalf("expected skipTotal=1 on GetProjectBySlug, got %q", slugSkipTotal)
+	}
+
+	deleted, err := c.DeleteProjectMemories(context.Background(), "p1")
+	if err != nil || deleted != 55 {
+		t.Fatalf("DeleteProjectMemories = %d, err = %v; want 55", deleted, err)
+	}
+	if !reflect.DeepEqual(batchSizes, []int{50, 5}) {
+		t.Fatalf("batchSizes = %v, want [50 5]", batchSizes)
+	}
+	if len(listSkipTotals) != 2 || listSkipTotals[0] != "1" || listSkipTotals[1] != "1" {
+		t.Fatalf("listSkipTotals = %v, want [1 1]", listSkipTotals)
+	}
+
+	// OrphanProjectMemories uses PATCH in /api/batch with {"project":""}.
+	remaining["m_a"] = true
+	remaining["m_b"] = true
+	batchSizes = nil
+	batchMethods = nil
+	orphaned, err := c.OrphanProjectMemories(context.Background(), "p1")
+	if err != nil || orphaned != 2 {
+		t.Fatalf("OrphanProjectMemories = %d, err = %v; want 2", orphaned, err)
+	}
+	if !reflect.DeepEqual(batchSizes, []int{2}) || !reflect.DeepEqual(batchMethods, []string{http.MethodPatch, http.MethodPatch}) {
+		t.Fatalf("orphan batchSizes=%v methods=%v", batchSizes, batchMethods)
+	}
+
+	// DeleteMemories uses /api/batch when enabled.
+	batchSizes = nil
+	batchMethods = nil
+	if err := c.DeleteMemories(context.Background(), []string{"x1", "x2"}); err != nil {
+		t.Fatalf("DeleteMemories failed: %v", err)
+	}
+	if !reflect.DeepEqual(batchSizes, []int{2}) || !reflect.DeepEqual(batchMethods, []string{http.MethodDelete, http.MethodDelete}) {
+		t.Fatalf("DeleteMemories batchSizes=%v methods=%v", batchSizes, batchMethods)
+	}
+
+	// 2. Inner 404 inside /api/batch HTTP 400 maps to ExitNotFound.
+	srvInner404 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":  400,
+			"message": "Batch transaction failed.",
+			"data": map[string]any{
+				"requests": map[string]any{
+					"1": map[string]any{
+						"code":    "batch_request_failed",
+						"message": "Batch request failed.",
+						"response": map[string]any{
+							"status":  404,
+							"message": "The requested resource wasn't found.",
+							"data":    map[string]any{},
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer srvInner404.Close()
+	c404, _ := NewClient(srvInner404.URL, WithToken("tok", "env"))
+	if err := c404.DeleteMemories(context.Background(), []string{"a", "b"}); domain.ExitCodeOf(err) != domain.ExitNotFound {
+		t.Fatalf("expected ExitNotFound for inner batch 404, got %v", err)
+	}
+
+	// 3. Batch disabled (HTTP 403): falls back sequentially and remembers batchDisabled.
+	batchHits := 0
+	srvDisabled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == batchPath {
+			batchHits++
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "message": "Batch requests are not allowed."})
+			return
+		}
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, memoriesRecordsPath+"/") {
+			seqDeletes = append(seqDeletes, strings.TrimPrefix(r.URL.Path, memoriesRecordsPath+"/"))
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srvDisabled.Close()
+	cDis, _ := NewClient(srvDisabled.URL, WithToken("tok", "env"))
+	if err := cDis.DeleteMemories(context.Background(), []string{"d1", "d2"}); err != nil {
+		t.Fatalf("DeleteMemories fallback failed: %v", err)
+	}
+	if err := cDis.DeleteMemories(context.Background(), []string{"d3", "d4"}); err != nil {
+		t.Fatalf("second DeleteMemories fallback failed: %v", err)
+	}
+	if batchHits != 1 {
+		t.Fatalf("expected batchHits=1 after caching batchDisabled, got %d", batchHits)
+	}
+	if !reflect.DeepEqual(seqDeletes, []string{"d1", "d2", "d3", "d4"}) {
+		t.Fatalf("seqDeletes = %v, want [d1 d2 d3 d4]", seqDeletes)
+	}
+
+	// 4. validation_length_out_of_range on data.requests falls back sequentially.
+	var lenFallbackDeletes []string
+	srvLenErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == batchPath {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  400,
+				"message": "Invalid batch request data.",
+				"data": map[string]any{
+					"requests": map[string]any{
+						"code":    "validation_length_out_of_range",
+						"message": "The length must be between 0 and 1.",
+					},
+				},
+			})
+			return
+		}
+		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, memoriesRecordsPath+"/") {
+			lenFallbackDeletes = append(lenFallbackDeletes, strings.TrimPrefix(r.URL.Path, memoriesRecordsPath+"/"))
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srvLenErr.Close()
+	cLen, _ := NewClient(srvLenErr.URL, WithToken("tok", "env"))
+	if err := cLen.DeleteMemories(context.Background(), []string{"l1", "l2"}); err != nil {
+		t.Fatalf("DeleteMemories length fallback failed: %v", err)
+	}
+	if !reflect.DeepEqual(lenFallbackDeletes, []string{"l1", "l2"}) {
+		t.Fatalf("lenFallbackDeletes = %v, want [l1 l2]", lenFallbackDeletes)
+	}
+}
+
+func TestGetMemoriesMultiID(t *testing.T) {
+	var (
+		listCalls int
+		gotQuery  url.Values
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == memoriesRecordsPath {
+			listCalls++
+			gotQuery = r.URL.Query()
+			// Return items in reverse order to verify caller ordering is preserved.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"page": 1, "perPage": 2, "totalItems": -1, "totalPages": -1,
+				"items": []map[string]any{
+					{"id": "m2", "project": "p1", "title": "Two", "content": "Body 2", "tags": []string{}, "expand": map[string]any{"project": map[string]any{"slug": "mia"}}},
+					{"id": "m1", "project": "", "title": "One", "content": "Body 1", "tags": []string{"g"}},
+				},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient(srv.URL, WithToken("tok", "env"))
+
+	items, err := c.GetMemories(context.Background(), []string{"m1", "m2", "m1"})
+	if err != nil {
+		t.Fatalf("GetMemories failed: %v", err)
+	}
+	if listCalls != 1 {
+		t.Fatalf("expected 1 list call, got %d", listCalls)
+	}
+	if gotQuery.Get("skipTotal") != "1" || gotQuery.Get("expand") != "project" {
+		t.Fatalf("unexpected query params: %v", gotQuery)
+	}
+	if gotQuery.Get("filter") != "id = 'm1' || id = 'm2'" {
+		t.Fatalf("unexpected filter: %q", gotQuery.Get("filter"))
+	}
+	if len(items) != 3 || items[0].ID != "m1" || items[1].ID != "m2" || items[2].ID != "m1" {
+		t.Fatalf("unexpected item ordering: %+v", items)
+	}
+	if items[0].ContentValue() != "Body 1" || items[1].ProjectSlug != "mia" {
+		t.Fatalf("unexpected memory contents: %+v", items)
+	}
+
+	// Missing ID returns ExitNotFound.
+	if _, err := c.GetMemories(context.Background(), []string{"m1", "missing"}); domain.ExitCodeOf(err) != domain.ExitNotFound {
+		t.Fatalf("expected ExitNotFound for missing ID, got %v", err)
 	}
 }

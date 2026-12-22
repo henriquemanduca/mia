@@ -119,13 +119,9 @@ func newGetCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				return app.formatter(opts).WriteMemory(mem, raw)
 			}
 
-			items := make([]domain.Memory, 0, len(args))
-			for _, id := range args {
-				mem, err := client.GetMemory(cmd.Context(), id)
-				if err != nil {
-					return err
-				}
-				items = append(items, mem)
+			items, err := client.GetMemories(cmd.Context(), args)
+			if err != nil {
+				return err
 			}
 			return app.formatter(opts).WriteMemoriesDetail(items)
 		},
@@ -372,10 +368,8 @@ func newDeleteCmd(app *App, opts *GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, id := range args {
-				if err := client.DeleteMemory(cmd.Context(), id); err != nil {
-					return err
-				}
+			if err := client.DeleteMemories(cmd.Context(), args); err != nil {
+				return err
 			}
 			msg := fmt.Sprintf("deleted %d memor(ies)", len(args))
 			singleID := ""

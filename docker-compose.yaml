@@ -1,3 +1,8 @@
+# Recommended production settings in PocketBase Dashboard (Settings > Application):
+# - Trusted proxy headers (behind pb-proxy-net): X-Real-IP, X-Forwarded-For
+# - Superuser IPs whitelist (v0.38.0+): restrict admin access to known IPs/subnets
+# - Rate limiter & automatic backups (v0.40.0+ backups no longer transaction-lock DB)
+# - Batch API (optional): enable to accelerate bulk delete/orphan operations in mia
 services:
   pocketbase:
     build:
@@ -5,6 +10,12 @@ services:
       dockerfile: Dockerfile
     container_name: mia-pb
     restart: unless-stopped
+    environment:
+      GOMEMLIMIT: ${PB_GOMEMLIMIT:-512MiB}
+      # Optional: encrypt PocketBase settings stored in SQLite (32-char random key)
+      # PB_ENCRYPTION_KEY: ${PB_ENCRYPTION_KEY}
+    # Optional: override CMD to enable settings encryption:
+    # command: ["/pb/pocketbase", "serve", "--http=0.0.0.0:8090", "--encryptionEnv=PB_ENCRYPTION_KEY"]
     networks:
       - pb-proxy-net
     volumes:

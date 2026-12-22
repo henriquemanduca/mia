@@ -2,10 +2,12 @@ package pocketbase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/henrique/mia/internal/domain"
 )
@@ -13,6 +15,7 @@ import (
 const (
 	memoriesRecordsPath  = "/api/collections/memories/records"
 	memoryMetadataFields = "id,project,title,tags,created,updated,expand.project.slug,expand.project.name"
+	getMemoriesChunkSize = 50
 )
 
 type pbMemoryRecord struct {
@@ -236,4 +239,110 @@ func (c *Client) UpdateMemory(ctx context.Context, id string, patch MemoryPatch)
 func (c *Client) DeleteMemory(ctx context.Context, id string) error {
 	path := fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(id))
 	return c.doJSON(ctx, http.MethodDelete, path, nil, nil, nil, authModeUser, "")
+}
+
+// GetMemories fetches multiple memory records including their full content,
+// batching requests with filter/skipTotal=1 and preserving the caller's ID order.
+func (c *Client) GetMemories(ctx context.Context, ids []string) ([]domain.Memory, error) {
+	if len(ids) == 0 {
+		return []domain.Memory{}, nil
+	}
+	if len(ids) == 1 {
+		mem, err := c.GetMemory(ctx, ids[0])
+		if err != nil {
+			return nil, err
+		}
+		return []domain.Memory{mem}, nil
+	}
+
+	seen := make(map[string]struct{}, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+
+	byID := make(map[string]domain.Memory, len(unique))
+	for start := 0; start < len(unique); start += getMemoriesChunkSize {
+		end := start + getMemoriesChunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+
+		clauses := make([]string, 0, len(chunk))
+		for _, id := range chunk {
+			clauses = append(clauses, fmt.Sprintf("id = '%s'", EscapeFilterValue(id)))
+		}
+		q := url.Values{}
+		q.Set("filter", strings.Join(clauses, " || "))
+		q.Set("page", "1")
+		q.Set("perPage", strconv.Itoa(len(chunk)))
+		q.Set("skipTotal", "1")
+		q.Set("expand", "project")
+
+		var resp pbListResponse[pbMemoryRecord]
+		if err := c.doJSON(ctx, http.MethodGet, memoriesRecordsPath, q, nil, &resp, authModeUser, ""); err != nil {
+			return nil, err
+		}
+		for _, r := range resp.Items {
+			byID[r.ID] = r.toDomain(true)
+		}
+	}
+
+	out := make([]domain.Memory, 0, len(ids))
+	for _, id := range ids {
+		mem, ok := byID[id]
+		if !ok {
+			return nil, domain.NewNotFoundError(fmt.Sprintf("memory %q not found", id))
+		}
+		out = append(out, mem)
+	}
+	return out, nil
+}
+
+// DeleteMemories permanently deletes multiple memory records, using PocketBase's
+// transactional /api/batch endpoint when enabled and falling back sequentially otherwise.
+func (c *Client) DeleteMemories(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if len(ids) == 1 {
+		return c.DeleteMemory(ctx, ids[0])
+	}
+
+	for start := 0; start < len(ids); start += batchChunkSize {
+		end := start + batchChunkSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		chunk := ids[start:end]
+
+		if len(chunk) > 1 && !c.batchDisabled.Load() {
+			reqs := make([]pbBatchRequest, 0, len(chunk))
+			for _, id := range chunk {
+				reqs = append(reqs, pbBatchRequest{
+					Method: http.MethodDelete,
+					URL:    fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(id)),
+				})
+			}
+			err := c.doBatch(ctx, reqs)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, errBatchUnavailable) {
+				return err
+			}
+		}
+
+		for _, id := range chunk {
+			if err := c.DeleteMemory(ctx, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
