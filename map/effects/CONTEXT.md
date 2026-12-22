@@ -24,4 +24,4 @@ Nothing inside the Go source tree references these; update them when their contr
 | External path | Synced from | Refresh command | Affected cards |
 | --- | --- | --- | --- |
 | `~/.agents/skills/mia/SKILL.md` | [SKILL.md](../../SKILL.md) | `make install-skill` | [CLIApp](../objects/surfaces/cli-app.md), [AppError](../objects/runtime/app-error.md), [Formatter](../objects/surfaces/formatter.md), [Memory](../objects/core/memory.md) |
-| `$GOPATH/bin/mia` | `cmd/mia/` | `make install` | [CLIApp](../objects/surfaces/cli-app.md) |
+| `~/.local/bin/mia` | `cmd/mia/` | `make install` | [CLIApp](../objects/surfaces/cli-app.md) |
