@@ -14,6 +14,15 @@ func EscapeFilterValue(s string) string {
 	return s
 }
 
+// EscapeLikeFilterValue escapes a string for single-quoted PocketBase `~`/`!~` (LIKE)
+// filter operands so that `\`, `%`, `_`, and `'` are matched literally as substrings.
+func EscapeLikeFilterValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return EscapeFilterValue(s)
+}
+
 // TokenizeQuery splits a search string by whitespace while preserving "quoted phrases".
 func TokenizeQuery(q string) []string {
 	var tokens []string
@@ -73,11 +82,11 @@ func BuildMemoryFilter(projectID string, scope domain.ScopeKind, tags []string, 
 	for _, tag := range tags {
 		// Tags are pre-validated to exclude quotes, backslashes, spaces, and %.
 		// Inside single quotes in PocketBase filters, double quotes are literal.
-		clauses = append(clauses, fmt.Sprintf(`tags ~ '"%s"'`, EscapeFilterValue(tag)))
+		clauses = append(clauses, fmt.Sprintf(`tags ~ '"%s"'`, EscapeLikeFilterValue(tag)))
 	}
 
 	for _, tok := range TokenizeQuery(query) {
-		esc := EscapeFilterValue(tok)
+		esc := EscapeLikeFilterValue(tok)
 		clauses = append(clauses, fmt.Sprintf("(title ~ '%s' || content ~ '%s' || tags ~ '%s')", esc, esc, esc))
 	}
 

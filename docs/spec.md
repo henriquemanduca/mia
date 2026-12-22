@@ -160,6 +160,7 @@ Project resolution precedence (no implicit global default):
 ## 6. Filter & Search Semantics
 
 - Values embedded in single-quoted PocketBase filter strings escape `\` -> `\\` and `'` -> `\'`.
+- Operands used with `~` (LIKE) filters (search tokens and tags) additionally escape SQLite LIKE metacharacters (`\`, `%`, `_`) before filter string escaping so tokens containing `%` or `_` match literally as substrings.
 - Scope filters:
   - Project: `project = '<project_id>'`
   - Global: `project = ''`
@@ -229,7 +230,7 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
 | `0` | Success |
 | `1` | Unexpected / general error |
 | `2` | Usage or validation error (invalid flags, missing scope, invalid slug/tag/content) |
-| `3` | Authentication / authorization error (missing/expired token, HTTP 401/403) |
+| `3` | Authentication / authorization error (missing/expired token, invalid login credentials, MFA required, HTTP 401/403) |
 | `4` | Resource not found (HTTP 404 or unknown project slug) |
 | `5` | Conflict (unique slug violation, project has linked memories, `.mia.yaml` already exists) |
-| `6` | Network / server error (connection failure, timeout, HTTP 5xx) |
+| `6` | Network / server error (connection failure, timeout, HTTP 429 rate limit, HTTP 5xx) |

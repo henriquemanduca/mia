@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -20,23 +21,56 @@ type pbAuthResponse struct {
 	} `json:"record"`
 }
 
-// ParseJWTExpiry extracts the exp claim from a JWT payload without verifying its signature.
-func ParseJWTExpiry(token string) (time.Time, bool) {
+// JWTClaims holds unverified claims extracted from a PocketBase auth JWT payload.
+type JWTClaims struct {
+	ID           string
+	CollectionID string
+	Type         string
+	ExpiresAt    time.Time
+	HasExp       bool
+	Refreshable  *bool
+}
+
+// ParseJWTClaims extracts unverified claims from a JWT payload without verifying its signature.
+func ParseJWTClaims(token string) (JWTClaims, bool) {
 	parts := strings.Split(strings.TrimSpace(token), ".")
 	if len(parts) != 3 || parts[1] == "" {
-		return time.Time{}, false
+		return JWTClaims{}, false
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
+		return JWTClaims{}, false
+	}
+	var raw struct {
+		ID           string `json:"id"`
+		CollectionID string `json:"collectionId"`
+		Type         string `json:"type"`
+		Exp          int64  `json:"exp"`
+		Refreshable  *bool  `json:"refreshable"`
+	}
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		return JWTClaims{}, false
+	}
+	claims := JWTClaims{
+		ID:           raw.ID,
+		CollectionID: raw.CollectionID,
+		Type:         raw.Type,
+		Refreshable:  raw.Refreshable,
+	}
+	if raw.Exp > 0 {
+		claims.HasExp = true
+		claims.ExpiresAt = time.Unix(raw.Exp, 0).UTC()
+	}
+	return claims, true
+}
+
+// ParseJWTExpiry extracts the exp claim from a JWT payload without verifying its signature.
+func ParseJWTExpiry(token string) (time.Time, bool) {
+	claims, ok := ParseJWTClaims(token)
+	if !ok || !claims.HasExp {
 		return time.Time{}, false
 	}
-	var claims struct {
-		Exp int64 `json:"exp"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil || claims.Exp <= 0 {
-		return time.Time{}, false
-	}
-	return time.Unix(claims.Exp, 0).UTC(), true
+	return claims.ExpiresAt, true
 }
 
 // AuthWithPassword authenticates against a PocketBase auth collection (e.g. "users" or "_superusers").
@@ -51,8 +85,13 @@ func (c *Client) AuthWithPassword(ctx context.Context, collection, email, passwo
 		"identity": email,
 		"password": password,
 	}
-	path := fmt.Sprintf("/api/collections/%s/auth-with-password", collection)
-	if err := c.doJSON(ctx, http.MethodPost, path, nil, body, &resp, authModeNone, ""); err != nil {
+	path := fmt.Sprintf("/api/collections/%s/auth-with-password", url.PathEscape(collection))
+	if err := c.doJSON(ctx, http.MethodPost, path, nil, body, &resp, authModeLogin, ""); err != nil {
+		if collection == "_superusers" {
+			if appErr, ok := domain.AsAppError(err); ok && appErr.ExitCode == domain.ExitAuth && appErr.Hint == "check email and password" {
+				return domain.AuthSession{}, appErr.WithHint("check superuser email and password")
+			}
+		}
 		return domain.AuthSession{}, err
 	}
 	if resp.Token == "" {
@@ -68,7 +107,8 @@ func (c *Client) AuthWithPassword(ctx context.Context, collection, email, passwo
 	}, nil
 }
 
-// AuthRefresh refreshes the current user JWT token via /api/collections/users/auth-refresh.
+// AuthRefresh refreshes the current auth JWT token via /api/collections/{collection}/auth-refresh.
+// It uses the collectionId claim from the JWT when present, falling back to "users".
 func (c *Client) AuthRefresh(ctx context.Context) (domain.AuthSession, error) {
 	if c.token == "" {
 		return domain.AuthSession{}, domain.NewAuthError(
@@ -76,8 +116,13 @@ func (c *Client) AuthRefresh(ctx context.Context) (domain.AuthSession, error) {
 			"run 'mia auth login' or set MIA_TOKEN",
 		)
 	}
+	collection := "users"
+	if claims, ok := ParseJWTClaims(c.token); ok && strings.TrimSpace(claims.CollectionID) != "" {
+		collection = strings.TrimSpace(claims.CollectionID)
+	}
+	path := fmt.Sprintf("/api/collections/%s/auth-refresh", url.PathEscape(collection))
 	var resp pbAuthResponse
-	if err := c.doJSONWithRetry(ctx, http.MethodPost, "/api/collections/users/auth-refresh", nil, nil, &resp, authModeUser, "", false); err != nil {
+	if err := c.doJSONWithRetry(ctx, http.MethodPost, path, nil, nil, &resp, authModeUser, "", false); err != nil {
 		return domain.AuthSession{}, err
 	}
 	if resp.Token == "" {
@@ -110,19 +155,20 @@ func (c *Client) EnsureAuth(ctx context.Context) error {
 		)
 	}
 
-	exp, hasExp := ParseJWTExpiry(c.token)
-	if hasExp && !exp.After(now) {
+	claims, _ := ParseJWTClaims(c.token)
+	if claims.HasExp && !claims.ExpiresAt.After(now) {
 		if c.hasEnvCredentials() {
 			return c.loginWithEnvCredentials(ctx)
 		}
 		return domain.NewAuthError(
-			fmt.Sprintf("auth token expired at %s", exp.Format(time.RFC3339)),
+			fmt.Sprintf("auth token expired at %s", claims.ExpiresAt.Format(time.RFC3339)),
 			"run 'mia auth login' again or set MIA_EMAIL and MIA_PASSWORD",
 		)
 	}
 
-	// Automatically refresh config-stored JWTs approaching expiration.
-	if c.tokenSource == "config" && hasExp && c.refreshWindow > 0 && exp.Sub(now) < c.refreshWindow {
+	// Automatically refresh refreshable config-stored JWTs approaching expiration.
+	isRefreshable := claims.Refreshable == nil || *claims.Refreshable
+	if c.tokenSource == "config" && isRefreshable && claims.HasExp && c.refreshWindow > 0 && claims.ExpiresAt.Sub(now) < c.refreshWindow {
 		session, err := c.AuthRefresh(ctx)
 		if err != nil {
 			if c.hasEnvCredentials() {

@@ -339,3 +339,284 @@ func TestProjectMemoryOperationsAndPagination(t *testing.T) {
 		t.Fatalf("expected 1 remaining orphaned memory, got %d", len(memories))
 	}
 }
+
+func makeTestJWTWithClaims(claims map[string]any) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	raw, _ := json.Marshal(claims)
+	payload := base64.RawURLEncoding.EncodeToString(raw)
+	return header + "." + payload + ".sig"
+}
+
+func TestAuthWithPasswordErrorMapping(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch body["identity"] {
+		case "bad@example.com":
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  400,
+				"message": "Failed to authenticate.",
+				"data":    map[string]any{},
+			})
+		case "validation@example.com":
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  400,
+				"message": "An error occurred while validating the submitted data.",
+				"data": map[string]any{
+					"password": map[string]any{"code": "validation_required", "message": "Missing required value."},
+				},
+			})
+		case "mfa@example.com":
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"mfaId": "mfa_123",
+			})
+		case "forbidden@example.com":
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  403,
+				"message": "The request doesn't satisfy the collection requirements to authenticate.",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient(srv.URL)
+
+	// 1. User invalid credentials (HTTP 400 without field errors) -> ExitAuth with user hint.
+	_, err := c.AuthWithPassword(context.Background(), "users", "bad@example.com", "wrong")
+	appErr, ok := domain.AsAppError(err)
+	if !ok || appErr.ExitCode != domain.ExitAuth {
+		t.Fatalf("expected ExitAuth for user bad credentials, got %v", err)
+	}
+	if appErr.Hint != "check email and password" {
+		t.Fatalf("unexpected user login hint: %q", appErr.Hint)
+	}
+
+	// 2. Superuser invalid credentials -> ExitAuth with superuser hint.
+	_, err = c.AuthWithPassword(context.Background(), "_superusers", "bad@example.com", "wrong")
+	appErr, ok = domain.AsAppError(err)
+	if !ok || appErr.ExitCode != domain.ExitAuth {
+		t.Fatalf("expected ExitAuth for superuser bad credentials, got %v", err)
+	}
+	if appErr.Hint != "check superuser email and password" {
+		t.Fatalf("unexpected superuser login hint: %q", appErr.Hint)
+	}
+
+	// 3. HTTP 400 with field validation details -> ExitUsage.
+	_, err = c.AuthWithPassword(context.Background(), "users", "validation@example.com", "pw")
+	if domain.ExitCodeOf(err) != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for validation error, got %v", err)
+	}
+
+	// 4. HTTP 401 with mfaId -> ExitAuth mentioning MFA.
+	_, err = c.AuthWithPassword(context.Background(), "users", "mfa@example.com", "pw")
+	appErr, ok = domain.AsAppError(err)
+	if !ok || appErr.ExitCode != domain.ExitAuth || !strings.Contains(appErr.Message, "MFA") {
+		t.Fatalf("expected MFA ExitAuth error, got %v", err)
+	}
+
+	// 5. HTTP 403 during login -> ExitAuth.
+	_, err = c.AuthWithPassword(context.Background(), "_superusers", "forbidden@example.com", "pw")
+	if domain.ExitCodeOf(err) != domain.ExitAuth {
+		t.Fatalf("expected ExitAuth for login 403, got %v", err)
+	}
+}
+
+func TestNestedErrorDataAndRateLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/collections":
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  400,
+				"message": "Failed to create collection.",
+				"data": map[string]any{
+					"fields": map[string]any{
+						"2": map[string]any{
+							"max": map[string]any{
+								"code":    "validation_min",
+								"message": "Must be no less than 1.",
+							},
+						},
+					},
+				},
+			})
+		case "/api/collections/projects/records":
+			if r.URL.Query().Get("page") == "2" {
+				w.Header().Set("Retry-After", "5")
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":  429,
+				"message": "Too Many Requests.",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c, _ := NewClient(srv.URL, WithToken("tok", "env"))
+
+	// Nested validation error data is flattened deterministically.
+	err := c.doJSON(context.Background(), http.MethodPost, "/api/collections", nil, map[string]any{}, nil, authModeExplicitToken, "su")
+	if domain.ExitCodeOf(err) != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "fields.2.max: Must be no less than 1.") {
+		t.Fatalf("expected nested error detail in message, got %q", err.Error())
+	}
+
+	// HTTP 429 with Retry-After header.
+	_, err = c.ListProjects(context.Background(), 2, 10, "slug")
+	appErr, ok := domain.AsAppError(err)
+	if !ok || appErr.ExitCode != domain.ExitNetwork || appErr.Code != "rate_limited" {
+		t.Fatalf("expected rate_limited ExitNetwork, got %v", err)
+	}
+	if !strings.Contains(appErr.Hint, "retry after 5") {
+		t.Fatalf("expected Retry-After hint, got %q", appErr.Hint)
+	}
+
+	// HTTP 429 without Retry-After header.
+	_, err = c.ListProjects(context.Background(), 1, 10, "slug")
+	appErr, ok = domain.AsAppError(err)
+	if !ok || appErr.ExitCode != domain.ExitNetwork || appErr.Code != "rate_limited" {
+		t.Fatalf("expected rate_limited ExitNetwork, got %v", err)
+	}
+	if strings.Contains(appErr.Hint, "retry after") {
+		t.Fatalf("did not expect Retry-After prefix when header missing, got %q", appErr.Hint)
+	}
+}
+
+func TestJWTClaimsRefreshableAndCollectionID(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	nonRefreshableTok := makeTestJWTWithClaims(map[string]any{
+		"exp":          now.Add(2 * time.Hour).Unix(),
+		"collectionId": "_pb_users_auth_",
+		"refreshable":  false,
+	})
+	refreshableTok := makeTestJWTWithClaims(map[string]any{
+		"exp":          now.Add(2 * time.Hour).Unix(),
+		"collectionId": "_pb_users_auth_",
+		"refreshable":  true,
+	})
+	freshTok := makeTestJWTWithClaims(map[string]any{
+		"exp":          now.Add(72 * time.Hour).Unix(),
+		"collectionId": "_pb_users_auth_",
+		"refreshable":  true,
+	})
+
+	var refreshPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/auth-refresh") {
+			refreshPaths = append(refreshPaths, r.URL.Path)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token":  freshTok,
+				"record": map[string]any{"id": "usr_1", "email": "agent@example.com"},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	// 1. Non-refreshable JWT near expiry skips auth-refresh and onTokenUpdate.
+	updated := false
+	c1, err := NewClient(srv.URL,
+		WithToken(nonRefreshableTok, "config"),
+		WithClock(func() time.Time { return now }),
+		WithTokenUpdater(func(domain.AuthSession) error {
+			updated = true
+			return nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	if err := c1.EnsureAuth(context.Background()); err != nil {
+		t.Fatalf("EnsureAuth non-refreshable failed: %v", err)
+	}
+	if len(refreshPaths) != 0 || updated {
+		t.Fatalf("expected no refresh/update for non-refreshable token, refreshPaths=%v updated=%v", refreshPaths, updated)
+	}
+
+	// 2. Refreshable JWT uses collectionId claim in auth-refresh path.
+	c2, err := NewClient(srv.URL,
+		WithToken(refreshableTok, "config"),
+		WithClock(func() time.Time { return now }),
+	)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	if err := c2.EnsureAuth(context.Background()); err != nil {
+		t.Fatalf("EnsureAuth refreshable failed: %v", err)
+	}
+	wantPath := "/api/collections/_pb_users_auth_/auth-refresh"
+	if len(refreshPaths) != 1 || refreshPaths[0] != wantPath {
+		t.Fatalf("refreshPaths = %v, want [%s]", refreshPaths, wantPath)
+	}
+}
+
+func TestCollectionRuleNullabilityAndCascadeDeleteOmitEmpty(t *testing.T) {
+	// null rule unmarshals to nil and marshals back as null; "" stays non-nil "".
+	var col pbCollection
+	input := `{"name":"locked_col","type":"base","listRule":null,"viewRule":"","createRule":"@request.auth.id != ''","updateRule":null,"deleteRule":null,"fields":[]}`
+	if err := json.Unmarshal([]byte(input), &col); err != nil {
+		t.Fatalf("unmarshal collection: %v", err)
+	}
+	if col.ListRule != nil || col.UpdateRule != nil || col.DeleteRule != nil {
+		t.Fatalf("expected nil for null rules, got list=%v update=%v delete=%v", col.ListRule, col.UpdateRule, col.DeleteRule)
+	}
+	if col.ViewRule == nil || *col.ViewRule != "" {
+		t.Fatalf("expected non-nil empty string for viewRule, got %v", col.ViewRule)
+	}
+
+	encoded, err := json.Marshal(col)
+	if err != nil {
+		t.Fatalf("marshal collection: %v", err)
+	}
+	var roundTrip map[string]any
+	if err := json.Unmarshal(encoded, &roundTrip); err != nil {
+		t.Fatalf("unmarshal round-trip: %v", err)
+	}
+	if val, exists := roundTrip["listRule"]; !exists || val != nil {
+		t.Fatalf("expected listRule: null in JSON, exists=%v val=%v", exists, val)
+	}
+	if val, exists := roundTrip["viewRule"]; !exists || val != "" {
+		t.Fatalf("expected viewRule: \"\" in JSON, exists=%v val=%v", exists, val)
+	}
+
+	// CanonicalCollections omits cascadeDelete on non-relation fields and keeps cascadeDelete: false on project.
+	defs := CanonicalCollections("pbc_miaprojects")
+	rawDefs, err := json.Marshal(defs)
+	if err != nil {
+		t.Fatalf("marshal canonical collections: %v", err)
+	}
+	var decoded []struct {
+		Name   string           `json:"name"`
+		Fields []map[string]any `json:"fields"`
+	}
+	if err := json.Unmarshal(rawDefs, &decoded); err != nil {
+		t.Fatalf("unmarshal canonical collections: %v", err)
+	}
+	for _, d := range decoded {
+		for _, f := range d.Fields {
+			_, hasCascade := f["cascadeDelete"]
+			if f["type"] == "relation" {
+				if !hasCascade || f["cascadeDelete"] != false {
+					t.Fatalf("collection %s relation field %v expected cascadeDelete: false, got %v", d.Name, f["name"], f["cascadeDelete"])
+				}
+			} else if hasCascade {
+				t.Fatalf("collection %s non-relation field %v should omit cascadeDelete", d.Name, f["name"])
+			}
+		}
+	}
+}
