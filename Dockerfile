@@ -1,6 +1,6 @@
 FROM alpine:3.21
 
-ARG PB_ZIP_URL=https://ganigeorgiev.com/api/files/pbc_953728200/wj5ql8fugtzf3fm/pocketbase_0.43.1_linux_arm64.zip
+ARG PB_ZIP_URL=https://ganigeorgiev.com/api/files/pbc_953728200/d9b135udzmc2ifa/pocketbase_0.43.3_linux_arm64.zip
 
 RUN apk add --no-cache unzip ca-certificates tzdata \
     && wget -O /tmp/pb.zip "${PB_ZIP_URL}" \
