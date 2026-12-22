@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/henrique/mia/internal/domain"
@@ -37,6 +38,7 @@ type Client struct {
 	onTokenUpdate func(domain.AuthSession) error
 	now           func() time.Time
 	refreshWindow time.Duration
+	batchDisabled atomic.Bool
 }
 
 // Option configures a Client during construction.
@@ -206,17 +208,16 @@ func (c *Client) doJSON(
 	return c.doJSONWithRetry(ctx, method, path, query, reqBody, respBody, mode, explicitToken, true)
 }
 
-func (c *Client) doJSONWithRetry(
+func (c *Client) doRawJSONWithRetry(
 	ctx context.Context,
 	method string,
 	path string,
 	query url.Values,
 	reqBody any,
-	respBody any,
 	mode authMode,
 	explicitToken string,
 	allowReauth bool,
-) error {
+) (int, []byte, string, error) {
 	fullURL := c.baseURL + path
 	if len(query) > 0 {
 		fullURL += "?" + query.Encode()
@@ -227,7 +228,7 @@ func (c *Client) doJSONWithRetry(
 		var err error
 		bodyBytes, err = json.Marshal(reqBody)
 		if err != nil {
-			return fmt.Errorf("marshal request body: %w", err)
+			return 0, nil, "", fmt.Errorf("marshal request body: %w", err)
 		}
 	}
 
@@ -244,7 +245,7 @@ func (c *Client) doJSONWithRetry(
 	}
 	req, err := http.NewRequestWithContext(reqCtx, method, fullURL, bodyReader)
 	if err != nil {
-		return fmt.Errorf("build request %s %s: %w", method, path, err)
+		return 0, nil, "", fmt.Errorf("build request %s %s: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if reqBody != nil {
@@ -265,9 +266,9 @@ func (c *Client) doJSONWithRetry(
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			return ctx.Err()
+			return 0, nil, "", ctx.Err()
 		}
-		return domain.NewNetworkError(
+		return 0, nil, "", domain.NewNetworkError(
 			fmt.Sprintf("request to %s failed: %v", c.baseURL, err),
 			err,
 			"verify the server is reachable and --url / MIA_URL is correct",
@@ -277,20 +278,39 @@ func (c *Client) doJSONWithRetry(
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return domain.NewNetworkError("failed to read response body", err)
+		return 0, nil, "", domain.NewNetworkError("failed to read response body", err)
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized && mode == authModeUser && allowReauth && c.hasEnvCredentials() {
 		if reauthErr := c.loginWithEnvCredentials(ctx); reauthErr == nil {
-			return c.doJSONWithRetry(ctx, method, path, query, reqBody, respBody, mode, explicitToken, false)
+			return c.doRawJSONWithRetry(ctx, method, path, query, reqBody, mode, explicitToken, false)
 		}
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return mapHTTPError(resp.StatusCode, raw, mode, resp.Header.Get("Retry-After"))
+	return resp.StatusCode, raw, resp.Header.Get("Retry-After"), nil
+}
+
+func (c *Client) doJSONWithRetry(
+	ctx context.Context,
+	method string,
+	path string,
+	query url.Values,
+	reqBody any,
+	respBody any,
+	mode authMode,
+	explicitToken string,
+	allowReauth bool,
+) error {
+	status, raw, retryAfter, err := c.doRawJSONWithRetry(ctx, method, path, query, reqBody, mode, explicitToken, allowReauth)
+	if err != nil {
+		return err
 	}
 
-	if respBody == nil || resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(raw)) == 0 {
+	if status < 200 || status >= 300 {
+		return mapHTTPError(status, raw, mode, retryAfter)
+	}
+
+	if respBody == nil || status == http.StatusNoContent || len(bytes.TrimSpace(raw)) == 0 {
 		return nil
 	}
 

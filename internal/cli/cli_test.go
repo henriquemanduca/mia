@@ -316,11 +316,21 @@ var (
 	reProjGlobal = regexp.MustCompile(`\(project = '([^']+)' \|\| project = ''\)`)
 	reTag        = regexp.MustCompile(`tags ~ '"([^"]+)"'`)
 	reSearch     = regexp.MustCompile(`\(title ~ '([^']+)' \|\| content ~ '[^']+' \|\| tags ~ '[^']+'\)`)
+	reIDClause   = regexp.MustCompile(`id = '([^']+)'`)
 )
 
 func (m *mockPB) matchMemoryFilter(rec map[string]any, filter string) bool {
 	if filter == "" {
 		return true
+	}
+	if strings.Contains(filter, "id = '") {
+		id, _ := rec["id"].(string)
+		for _, mid := range reIDClause.FindAllStringSubmatch(filter, -1) {
+			if id == mid[1] {
+				return true
+			}
+		}
+		return false
 	}
 	pid, _ := rec["project"].(string)
 	if strings.Contains(filter, "project = ''") && !strings.Contains(filter, "||") {
@@ -493,13 +503,24 @@ func TestEndToEndCLIWorkflow(t *testing.T) {
 		t.Fatalf("unexpected search snippet output:\n%s", out)
 	}
 
-	// 8. Get --raw.
+	// 8. Get --raw and multi-ID get.
 	code, out, errOut = runner.run(t, "", true, "get", m1.ID, "--raw")
 	if code != domain.ExitOK {
 		t.Fatalf("get --raw failed (%d): %s", code, errOut)
 	}
 	if out != "Use PocketBase v0.23+ for backend storage." {
 		t.Fatalf("get --raw = %q", out)
+	}
+	code, out, errOut = runner.run(t, "", true, "--json", "get", m2.ID, m1.ID)
+	if code != domain.ExitOK {
+		t.Fatalf("multi-ID get failed (%d): %s", code, errOut)
+	}
+	var multiGot []domain.Memory
+	if err := json.Unmarshal([]byte(out), &multiGot); err != nil {
+		t.Fatalf("parse multi-ID get JSON: %v", err)
+	}
+	if len(multiGot) != 2 || multiGot[0].ID != m2.ID || multiGot[1].ID != m1.ID {
+		t.Fatalf("unexpected multi-ID get result: %+v", multiGot)
 	}
 
 	// 9. Update with non-TTY empty stdin MUST NOT clobber content!
@@ -542,10 +563,10 @@ func TestEndToEndCLIWorkflow(t *testing.T) {
 		t.Fatalf("expected orphaned memories in --global list:\n%s", out)
 	}
 
-	// 11. Delete memory and test --force project delete.
-	code, _, errOut = runner.run(t, "", true, "delete", m2.ID)
+	// 11. Delete multiple memories and test --force project delete.
+	code, _, errOut = runner.run(t, "", true, "delete", m1.ID, m2.ID)
 	if code != domain.ExitOK {
-		t.Fatalf("delete memory failed (%d): %s", code, errOut)
+		t.Fatalf("delete memories failed (%d): %s", code, errOut)
 	}
 	code, _, errOut = runner.run(t, "", true, "project", "create", "beta")
 	if code != domain.ExitOK {

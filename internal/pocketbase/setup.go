@@ -9,7 +9,7 @@ import (
 	"github.com/henrique/mia/internal/domain"
 )
 
-const authRule = "@request.auth.id != ''"
+const authRule = "@request.auth.id != '' && @request.auth.collectionName = 'users'"
 
 // SetupOptions configures PocketBase schema bootstrap and optional user creation.
 type SetupOptions struct {
@@ -100,7 +100,7 @@ func CanonicalCollections(projectsCollectionID string) []pbCollection {
 				{Name: "updated", Type: "autodate", OnCreate: true, OnUpdate: true},
 			},
 			Indexes: []string{
-				"CREATE INDEX idx_memories_project ON memories (project)",
+				"CREATE INDEX idx_memories_project_updated ON memories (project, updated)",
 				"CREATE INDEX idx_memories_updated ON memories (updated)",
 			},
 		},

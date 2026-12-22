@@ -31,11 +31,11 @@ Design principles:
 Both collections use single-tenant shared access rules requiring any authenticated user in the `users` collection:
 
 ```text
-listRule   = "@request.auth.id != ''"
-viewRule   = "@request.auth.id != ''"
-createRule = "@request.auth.id != ''"
-updateRule = "@request.auth.id != ''"
-deleteRule = "@request.auth.id != ''"
+listRule   = "@request.auth.id != '' && @request.auth.collectionName = 'users'"
+viewRule   = "@request.auth.id != '' && @request.auth.collectionName = 'users'"
+createRule = "@request.auth.id != '' && @request.auth.collectionName = 'users'"
+updateRule = "@request.auth.id != '' && @request.auth.collectionName = 'users'"
+deleteRule = "@request.auth.id != '' && @request.auth.collectionName = 'users'"
 ```
 
 Superuser (`_superusers`) credentials are used **only** during `mia setup` and are never persisted to disk.
@@ -64,7 +64,7 @@ Superuser (`_superusers`) credentials are used **only** during `mia setup` and a
 | `updated` | `autodate` | `onCreate: true, onUpdate: true` | RFC3339 normalized on output |
 
 Indexes:
-- `CREATE INDEX idx_memories_project ON memories (project)`
+- `CREATE INDEX idx_memories_project_updated ON memories (project, updated)`
 - `CREATE INDEX idx_memories_updated ON memories (updated)`
 
 ---
@@ -80,6 +80,9 @@ Indexes:
 | Create user (`setup --create-user`) | `POST /api/collections/users/records` |
 | Project CRUD | `GET/POST /api/collections/projects/records`, `GET/PATCH/DELETE /api/collections/projects/records/{id}` |
 | Memory CRUD | `GET/POST /api/collections/memories/records`, `GET/PATCH/DELETE /api/collections/memories/records/{id}` |
+| Batch mutations (optional) | `POST /api/batch` (used for bulk delete/orphan when enabled; falls back sequentially on `403`/`404`/`405`) |
+
+Queries that do not need total counts (`GetProjectBySlug`, `GetMemories`, `DeleteProjectMemories`, `OrphanProjectMemories`) send `skipTotal=1` to skip the extra `COUNT(DISTINCT id)` SQL query.
 
 Timestamps returned by PocketBase (`"2006-01-02 15:04:05.000Z"`) are parsed and normalized to RFC3339 UTC.
 

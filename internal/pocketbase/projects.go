@@ -2,6 +2,7 @@ package pocketbase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,7 +14,7 @@ import (
 const (
 	projectsRecordsPath = "/api/collections/projects/records"
 	maxLoopIterations   = 1000
-	batchPerPage        = 100
+	batchPerPage        = 500
 )
 
 type pbListResponse[T any] struct {
@@ -119,6 +120,7 @@ func (c *Client) GetProjectBySlug(ctx context.Context, slug string) (domain.Proj
 	q.Set("filter", fmt.Sprintf("slug = '%s'", EscapeFilterValue(slug)))
 	q.Set("perPage", "1")
 	q.Set("page", "1")
+	q.Set("skipTotal", "1")
 
 	var resp pbListResponse[pbProjectRecord]
 	if err := c.doJSON(ctx, http.MethodGet, projectsRecordsPath, q, nil, &resp, authModeUser, ""); err != nil {
@@ -197,6 +199,7 @@ func (c *Client) DeleteProjectMemories(ctx context.Context, projectID string) (i
 		q.Set("page", "1")
 		q.Set("perPage", strconv.Itoa(batchPerPage))
 		q.Set("fields", "id")
+		q.Set("skipTotal", "1")
 
 		var resp pbListResponse[struct {
 			ID string `json:"id"`
@@ -207,11 +210,37 @@ func (c *Client) DeleteProjectMemories(ctx context.Context, projectID string) (i
 		if len(resp.Items) == 0 {
 			return deleted, nil
 		}
-		for _, item := range resp.Items {
-			if err := c.DeleteMemory(ctx, item.ID); err != nil {
-				return deleted, err
+		for start := 0; start < len(resp.Items); start += batchChunkSize {
+			end := start + batchChunkSize
+			if end > len(resp.Items) {
+				end = len(resp.Items)
 			}
-			deleted++
+			chunk := resp.Items[start:end]
+
+			if len(chunk) > 1 && !c.batchDisabled.Load() {
+				reqs := make([]pbBatchRequest, 0, len(chunk))
+				for _, item := range chunk {
+					reqs = append(reqs, pbBatchRequest{
+						Method: http.MethodDelete,
+						URL:    fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(item.ID)),
+					})
+				}
+				err := c.doBatch(ctx, reqs)
+				if err == nil {
+					deleted += len(chunk)
+					continue
+				}
+				if !errors.Is(err, errBatchUnavailable) {
+					return deleted, err
+				}
+			}
+
+			for _, item := range chunk {
+				if err := c.DeleteMemory(ctx, item.ID); err != nil {
+					return deleted, err
+				}
+				deleted++
+			}
 		}
 	}
 	return deleted, fmt.Errorf("exceeded max pagination iterations (%d) while deleting project memories", maxLoopIterations)
@@ -231,6 +260,7 @@ func (c *Client) OrphanProjectMemories(ctx context.Context, projectID string) (i
 		q.Set("page", "1")
 		q.Set("perPage", strconv.Itoa(batchPerPage))
 		q.Set("fields", "id")
+		q.Set("skipTotal", "1")
 
 		var resp pbListResponse[struct {
 			ID string `json:"id"`
@@ -241,13 +271,39 @@ func (c *Client) OrphanProjectMemories(ctx context.Context, projectID string) (i
 		if len(resp.Items) == 0 {
 			return orphaned, nil
 		}
-		for _, item := range resp.Items {
-			empty := ""
-			path := fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(item.ID))
-			if err := c.doJSON(ctx, http.MethodPatch, path, nil, map[string]string{"project": empty}, nil, authModeUser, ""); err != nil {
-				return orphaned, err
+		for start := 0; start < len(resp.Items); start += batchChunkSize {
+			end := start + batchChunkSize
+			if end > len(resp.Items) {
+				end = len(resp.Items)
 			}
-			orphaned++
+			chunk := resp.Items[start:end]
+
+			if len(chunk) > 1 && !c.batchDisabled.Load() {
+				reqs := make([]pbBatchRequest, 0, len(chunk))
+				for _, item := range chunk {
+					reqs = append(reqs, pbBatchRequest{
+						Method: http.MethodPatch,
+						URL:    fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(item.ID)),
+						Body:   map[string]string{"project": ""},
+					})
+				}
+				err := c.doBatch(ctx, reqs)
+				if err == nil {
+					orphaned += len(chunk)
+					continue
+				}
+				if !errors.Is(err, errBatchUnavailable) {
+					return orphaned, err
+				}
+			}
+
+			for _, item := range chunk {
+				path := fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(item.ID))
+				if err := c.doJSON(ctx, http.MethodPatch, path, nil, map[string]string{"project": ""}, nil, authModeUser, ""); err != nil {
+					return orphaned, err
+				}
+				orphaned++
+			}
 		}
 	}
 	return orphaned, fmt.Errorf("exceeded max pagination iterations (%d) while orphaning project memories", maxLoopIterations)
