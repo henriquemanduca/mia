@@ -1,6 +1,6 @@
 # mia
 
-`mia` is a Linux CLI written in Go for saving and retrieving plain-text memories (documentation, decisions, and findings) per project and globally, backed by an external **PocketBase v0.23+** server.
+`mia` is a Linux CLI written in Go for saving and retrieving plain-text memories (documentation, decisions, and findings) per project and globally, backed by an external **PocketBase v0.43+** server.
 
 Built primarily for **AI agents and automations**: 100% non-interactive, deterministic exit codes, token-efficient progressive disclosure, compact Markdown/plain-text default output, and optional `--json` output.
 
