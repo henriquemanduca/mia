@@ -56,7 +56,7 @@ func TestTokenizeQuery(t *testing.T) {
 
 func TestBuildMemoryFilter(t *testing.T) {
 	got := BuildMemoryFilter("proj123", domain.ScopeProject, []string{"go", "adr"}, `auth "token refresh"`)
-	want := `project = 'proj123' && tags ~ '"go"' && tags ~ '"adr"' && (title ~ 'auth' || content ~ 'auth' || tags ~ 'auth') && (title ~ 'token refresh' || content ~ 'token refresh' || tags ~ 'token refresh')`
+	want := `project = 'proj123' && tags ~ '"go"' && tags ~ '"adr"' && (title ~ 'auth' || content ~ 'auth' || tags ~ 'auth' || attachments_via_memory.filename ~ 'auth' || attachments_via_memory.description ~ 'auth' || attachments_via_memory.source_path ~ 'auth') && (title ~ 'token refresh' || content ~ 'token refresh' || tags ~ 'token refresh' || attachments_via_memory.filename ~ 'token refresh' || attachments_via_memory.description ~ 'token refresh' || attachments_via_memory.source_path ~ 'token refresh')`
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -70,10 +70,10 @@ func TestBuildMemoryFilter(t *testing.T) {
 	if all := BuildMemoryFilter("", domain.ScopeAll, nil, ""); all != "" {
 		t.Fatalf("all filter = %q, want empty", all)
 	}
-	if esc := BuildMemoryFilter("", domain.ScopeAll, nil, "O'Reilly"); esc != `(title ~ 'O\'Reilly' || content ~ 'O\'Reilly' || tags ~ 'O\'Reilly')` {
+	if esc := BuildMemoryFilter("", domain.ScopeAll, nil, "O'Reilly"); esc != `(title ~ 'O\'Reilly' || content ~ 'O\'Reilly' || tags ~ 'O\'Reilly' || attachments_via_memory.filename ~ 'O\'Reilly' || attachments_via_memory.description ~ 'O\'Reilly' || attachments_via_memory.source_path ~ 'O\'Reilly')` {
 		t.Fatalf("escaped query filter = %q", esc)
 	}
-	if like := BuildMemoryFilter("", domain.ScopeAll, []string{"my_tag"}, `100% a_b c\d`); like != `tags ~ '"my\\_tag"' && (title ~ '100\\%' || content ~ '100\\%' || tags ~ '100\\%') && (title ~ 'a\\_b' || content ~ 'a\\_b' || tags ~ 'a\\_b') && (title ~ 'c\\\\d' || content ~ 'c\\\\d' || tags ~ 'c\\\\d')` {
+	if like := BuildMemoryFilter("", domain.ScopeAll, []string{"my_tag"}, `100% a_b c\d`); like != `tags ~ '"my\\_tag"' && (title ~ '100\\%' || content ~ '100\\%' || tags ~ '100\\%' || attachments_via_memory.filename ~ '100\\%' || attachments_via_memory.description ~ '100\\%' || attachments_via_memory.source_path ~ '100\\%') && (title ~ 'a\\_b' || content ~ 'a\\_b' || tags ~ 'a\\_b' || attachments_via_memory.filename ~ 'a\\_b' || attachments_via_memory.description ~ 'a\\_b' || attachments_via_memory.source_path ~ 'a\\_b') && (title ~ 'c\\\\d' || content ~ 'c\\\\d' || tags ~ 'c\\\\d' || attachments_via_memory.filename ~ 'c\\\\d' || attachments_via_memory.description ~ 'c\\\\d' || attachments_via_memory.source_path ~ 'c\\\\d')` {
 		t.Fatalf("like-escaped filter = %q", like)
 	}
 }

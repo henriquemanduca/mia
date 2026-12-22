@@ -46,18 +46,45 @@ type Project struct {
 	MemoryCount *int   `json:"memory_count,omitempty"`
 }
 
+// Attachment represents a file attachment record linked to a memory in PocketBase.
+type Attachment struct {
+	ID           string `json:"id"`
+	MemoryID     string `json:"memory_id"`
+	Filename     string `json:"filename"`
+	SourcePath   string `json:"source_path,omitempty"`
+	Description  string `json:"description,omitempty"`
+	Size         int64  `json:"size"`
+	MimeType     string `json:"mime_type,omitempty"`
+	Created      string `json:"created"`
+	Updated      string `json:"updated"`
+	StoredFile   string `json:"-"` // PocketBase generated filename for /api/files/...
+	CollectionID string `json:"-"` // PocketBase collection ID/name for /api/files/...
+}
+
+// DownloadResult summarizes a downloaded attachment written to disk.
+type DownloadResult struct {
+	ID       string `json:"id"`
+	MemoryID string `json:"memory_id"`
+	Filename string `json:"filename"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	MimeType string `json:"mime_type,omitempty"`
+}
+
 // Memory represents a memory record stored in PocketBase.
 // Content is nil when omitted (e.g., progressive disclosure metadata lists).
 type Memory struct {
-	ID          string   `json:"id"`
-	ProjectID   string   `json:"project_id,omitempty"`
-	ProjectSlug string   `json:"project,omitempty"`
-	Title       string   `json:"title"`
-	Content     *string  `json:"content,omitempty"`
-	Tags        []string `json:"tags"`
-	Created     string   `json:"created"`
-	Updated     string   `json:"updated"`
-	Snippet     string   `json:"snippet,omitempty"`
+	ID              string       `json:"id"`
+	ProjectID       string       `json:"project_id,omitempty"`
+	ProjectSlug     string       `json:"project,omitempty"`
+	Title           string       `json:"title"`
+	Content         *string      `json:"content,omitempty"`
+	Tags            []string     `json:"tags"`
+	AttachmentCount int          `json:"attachment_count"`
+	Attachments     []Attachment `json:"attachments,omitempty"`
+	Created         string       `json:"created"`
+	Updated         string       `json:"updated"`
+	Snippet         string       `json:"snippet,omitempty"`
 }
 
 // ScopeLabel returns the project slug or "global" for display purposes.
@@ -100,7 +127,7 @@ type AuthSession struct {
 type CollectionStatus struct {
 	Name   string `json:"name"`
 	ID     string `json:"id"`
-	Status string `json:"status"` // "verified", "exists", or "created"
+	Status string `json:"status"` // "verified", "exists", "created", or "updated"
 }
 
 // SetupReport summarizes the result of running mia setup.

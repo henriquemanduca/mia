@@ -320,6 +320,130 @@ func (c *Client) doJSONWithRetry(
 	return nil
 }
 
+func (c *Client) doMultipartWithRetry(
+	ctx context.Context,
+	method string,
+	path string,
+	query url.Values,
+	bodyBytes []byte,
+	contentType string,
+	respBody any,
+	mode authMode,
+	explicitToken string,
+	allowReauth bool,
+) error {
+	fullURL := c.baseURL + path
+	if len(query) > 0 {
+		fullURL += "?" + query.Encode()
+	}
+
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if c.timeout > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+
+	req, err := http.NewRequestWithContext(reqCtx, method, fullURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return fmt.Errorf("build request %s %s: %w", method, path, err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", contentType)
+
+	switch mode {
+	case authModeUser:
+		if c.token != "" {
+			req.Header.Set("Authorization", c.token)
+		}
+	case authModeExplicitToken:
+		if explicitToken != "" {
+			req.Header.Set("Authorization", explicitToken)
+		}
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return domain.NewNetworkError(
+			fmt.Sprintf("request to %s failed: %v", c.baseURL, err),
+			err,
+			"verify the server is reachable and --url / MIA_URL is correct",
+		)
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return domain.NewNetworkError("failed to read response body", err)
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized && mode == authModeUser && allowReauth && c.hasEnvCredentials() {
+		if reauthErr := c.loginWithEnvCredentials(ctx); reauthErr == nil {
+			return c.doMultipartWithRetry(ctx, method, path, query, bodyBytes, contentType, respBody, mode, explicitToken, false)
+		}
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return mapHTTPError(resp.StatusCode, raw, mode, resp.Header.Get("Retry-After"))
+	}
+
+	if respBody == nil || resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw, respBody); err != nil {
+		return domain.NewNetworkError(fmt.Sprintf("invalid JSON response from server: %v", err), err)
+	}
+	return nil
+}
+
+func (c *Client) doStreamDownload(ctx context.Context, path string, query url.Values, dst io.Writer) error {
+	fullURL := c.baseURL + path
+	if len(query) > 0 {
+		fullURL += "?" + query.Encode()
+	}
+
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if c.timeout > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fullURL, nil)
+	if err != nil {
+		return fmt.Errorf("build download request %s: %w", path, err)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return domain.NewNetworkError(
+			fmt.Sprintf("download from %s failed: %v", c.baseURL, err),
+			err,
+			"verify the server is reachable and --url / MIA_URL is correct",
+		)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		raw, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return domain.NewNetworkError("failed to read error response body", readErr)
+		}
+		return mapHTTPError(resp.StatusCode, raw, authModeUser, resp.Header.Get("Retry-After"))
+	}
+
+	if _, err := io.Copy(dst, resp.Body); err != nil {
+		return domain.NewNetworkError(fmt.Sprintf("failed while streaming download: %v", err), err)
+	}
+	return nil
+}
+
 const maxErrorDataDepth = 8
 
 func flattenPBErrorData(prefix string, raw map[string]json.RawMessage, parts *[]string, isUnique *bool, depth int) {

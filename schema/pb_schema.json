@@ -102,5 +102,82 @@
       "CREATE INDEX idx_memories_project_updated ON memories (project, updated)",
       "CREATE INDEX idx_memories_updated ON memories (updated)"
     ]
+  },
+  {
+    "id": "pbc_miaattachments",
+    "name": "attachments",
+    "type": "base",
+    "system": false,
+    "listRule": "@request.auth.id != '' && @request.auth.collectionName = 'users'",
+    "viewRule": "@request.auth.id != '' && @request.auth.collectionName = 'users'",
+    "createRule": "@request.auth.id != '' && @request.auth.collectionName = 'users'",
+    "updateRule": "@request.auth.id != '' && @request.auth.collectionName = 'users'",
+    "deleteRule": "@request.auth.id != '' && @request.auth.collectionName = 'users'",
+    "fields": [
+      {
+        "name": "memory",
+        "type": "relation",
+        "required": true,
+        "collectionId": "pbc_miamemories",
+        "maxSelect": 1,
+        "cascadeDelete": true
+      },
+      {
+        "name": "file",
+        "type": "file",
+        "required": true,
+        "maxSelect": 1,
+        "maxSize": 26214400,
+        "protected": true
+      },
+      {
+        "name": "filename",
+        "type": "text",
+        "required": true,
+        "min": 1,
+        "max": 255
+      },
+      {
+        "name": "source_path",
+        "type": "text",
+        "required": false,
+        "max": 1024
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "required": false,
+        "max": 500
+      },
+      {
+        "name": "size",
+        "type": "number",
+        "required": false,
+        "min": 0,
+        "onlyInt": true
+      },
+      {
+        "name": "mime_type",
+        "type": "text",
+        "required": false,
+        "max": 255
+      },
+      {
+        "name": "created",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": false
+      },
+      {
+        "name": "updated",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": true
+      }
+    ],
+    "indexes": [
+      "CREATE UNIQUE INDEX idx_attachments_memory_filename ON attachments (memory, filename)",
+      "CREATE INDEX idx_attachments_memory_created ON attachments (memory, created)"
+    ]
   }
 ]

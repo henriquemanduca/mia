@@ -28,7 +28,7 @@ Design principles:
 
 ## 2. PocketBase v0.23+ Schema
 
-Both collections use single-tenant shared access rules requiring any authenticated user in the `users` collection:
+All three collections use single-tenant shared access rules requiring any authenticated user in the `users` collection:
 
 ```text
 listRule   = "@request.auth.id != '' && @request.auth.collectionName = 'users'"
@@ -67,6 +67,25 @@ Indexes:
 - `CREATE INDEX idx_memories_project_updated ON memories (project, updated)`
 - `CREATE INDEX idx_memories_updated ON memories (updated)`
 
+### Collection: `attachments` (`id: "pbc_miaattachments"`)
+
+| Field | Type | Constraints | Notes |
+| --- | --- | --- | --- |
+| `id` | system | PK | PocketBase generated ID |
+| `memory` | `relation` | required, `collectionId: "pbc_miamemories"`, `maxSelect: 1`, `cascadeDelete: true` | Deleting a memory deletes linked attachments and files |
+| `file` | `file` | required, `maxSelect: 1`, `maxSize: 26214400` (25 MiB), `protected: true` | Any MIME type allowed; downloads require short-lived file token |
+| `filename` | `text` | required, min 1, max 255 | Safe basename (unique per memory) |
+| `source_path` | `text` | optional, max 1024 | Relative path from `.mia.yaml` root (or `cwd`); empty if outside |
+| `description` | `text` | optional, max 500 | Optional short note describing the attachment |
+| `size` | `number` | optional, `min: 0`, `onlyInt: true` | Byte size (optional so 0-byte files are valid) |
+| `mime_type` | `text` | optional, max 255 | Detected MIME type |
+| `created` | `autodate` | `onCreate: true, onUpdate: false` | RFC3339 normalized on output |
+| `updated` | `autodate` | `onCreate: true, onUpdate: true` | RFC3339 normalized on output |
+
+Indexes:
+- `CREATE UNIQUE INDEX idx_attachments_memory_filename ON attachments (memory, filename)`
+- `CREATE INDEX idx_attachments_memory_created ON attachments (memory, created)`
+
 ---
 
 ## 3. REST Endpoints Used
@@ -76,10 +95,12 @@ Indexes:
 | Superuser login (`setup` only) | `POST /api/collections/_superusers/auth-with-password` |
 | User login | `POST /api/collections/users/auth-with-password` |
 | User token refresh | `POST /api/collections/users/auth-refresh` |
-| Get / create collection (`setup`) | `GET /api/collections/{name}`, `POST /api/collections` |
+| Get / create / migrate collection (`setup`) | `GET /api/collections/{name}`, `POST /api/collections`, `PATCH /api/collections/{id}` |
 | Create user (`setup --create-user`) | `POST /api/collections/users/records` |
 | Project CRUD | `GET/POST /api/collections/projects/records`, `GET/PATCH/DELETE /api/collections/projects/records/{id}` |
 | Memory CRUD | `GET/POST /api/collections/memories/records`, `GET/PATCH/DELETE /api/collections/memories/records/{id}` |
+| Attachment CRUD | `GET/POST /api/collections/attachments/records` (multipart on create), `GET/PATCH/DELETE /api/collections/attachments/records/{id}` (multipart on `--replace`, JSON on metadata update) |
+| Protected file token & download | `POST /api/files/token`, `GET /api/files/{collectionId}/{recordId}/{filename}?token=<tok>` |
 | Batch mutations (optional) | `POST /api/batch` (used for bulk delete/orphan when enabled; falls back sequentially on `403`/`404`/`405`) |
 
 Queries that do not need total counts (`GetProjectBySlug`, `GetMemories`, `DeleteProjectMemories`, `OrphanProjectMemories`) send `skipTotal=1` to skip the extra `COUNT(DISTINCT id)` SQL query.
@@ -170,7 +191,7 @@ Project resolution precedence (no implicit global default):
   - Project + global: `(project = '<project_id>' || project = '')`
   - All: no scope clause
 - Tag filters: tags are normalized (trimmed, lowercased, deduplicated) and validated against `^[a-z0-9][a-z0-9._:/-]*$` (1..64 chars, no quotes, backslashes, spaces, or `%`). Each tag generates `tags ~ '"<tag>"'`.
-- Search query: whitespace-split tokens preserving `"quoted phrases"`. Each token `t` generates `(title ~ '<esc>' || content ~ '<esc>' || tags ~ '<esc>')`, combined with `&&`.
+- Search query: whitespace-split tokens preserving `"quoted phrases"`. Each token `t` generates `(title ~ '<esc>' || content ~ '<esc>' || tags ~ '<esc>' || attachments_via_memory.filename ~ '<esc>' || attachments_via_memory.description ~ '<esc>' || attachments_via_memory.source_path ~ '<esc>')`, combined with `&&`.
 
 ---
 
@@ -195,18 +216,32 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
   - Blocks with Exit Code `5` if linked memories exist unless `--force` (delete memories + project) or `--orphan` (set `project = ""` on linked memories, then delete project).
 
 ### Memories (root verbs)
-- `mia add --title <title> [--content <text> | --file <path|->] [--tag <t>...] [--project <slug> | --global]`
+- `mia add --title <title> [--content <text> | --file <path|->] [--tag <t>...] [--attach <path>...] [--project <slug> | --global]`
   - Reads stdin automatically when neither `--content` nor `--file` is set and stdin is not a TTY.
+  - Validates all `--attach` files locally before creating the memory; if a remote upload fails after creation, the memory is preserved and the error includes the memory ID and retry hint.
 - `mia get <id>... [--raw]`
-  - `--raw` outputs the raw `content` only (single ID required).
+  - Shows linked attachment metadata in text and JSON output. `--raw` outputs the raw `content` only (single ID required).
 - `mia list [--project <slug> | --global | --include-global | --all] [--tag <t>...] [--limit <n>] [--page <n>] [--sort <expr>] [--snippet | --full]`
 - `mia search <query> [--project <slug> | --global | --include-global | --all] [--tag <t>...] [--limit <n>] [--page <n>] [--sort <expr>] [--snippet | --full]`
-  - Default `list`/`search` omits `content` on the wire via PocketBase `fields` parameter (progressive disclosure).
-- `mia update <id> [--title <title>] [--content <text> | --file <path|-> | --content-stdin] [--tags <csv>] [--add-tag <t>...] [--remove-tag <t>...] [--project <slug> | --global]`
+  - Default `list`/`search` omits `content` and attachment details on the wire via PocketBase `fields` parameter (progressive disclosure), displaying only compact file counts (`(1 file)` / `(N files)` in text, `attachment_count` in JSON).
+- `mia update <id> [--title <title>] [--content <text> | --file <path|-> | --content-stdin] [--tags <csv>] [--add-tag <t>...] [--remove-tag <t>...] [--attach <path>...] [--replace] [--project <slug> | --global]`
   - Never auto-reads stdin; only reads stdin when `--file -` or `--content-stdin` is explicitly passed.
+  - `--attach` counts as a valid update even without other flags; `--replace` overwrites matching filenames in place.
   - Fails with Exit Code `2` if no update fields are specified.
-- `mia delete <id>...`
+- `mia delete <id>...` (cascades deletion to linked attachments)
 - `mia version`
+
+### Attachments (aliases: `att`, `file`)
+- `mia attachment add <mem_id> <path>... [--name <filename>] [--source-path <path>] [--description <desc>] [--replace]`
+  - `--name` and `--source-path` require a single file. Duplicate `filename` fails with Exit Code `5` unless `--replace` is passed (updates in place via `PATCH`, preserving attachment ID).
+- `mia attachment list <mem_id> [--page <n>] [--per-page <n>] [--sort <expr>]`
+- `mia attachment get [<att_id> | --memory <mem_id>] [-o <file|dir>] [--stdout] [--force]`
+  - Single attachment saves to `./<filename>` by default (or `-o <file|dir>`); refuses to overwrite without `--force` (Exit Code `5`). `--stdout` streams raw bytes (cannot be combined with `--memory`, `-o`, `--force`, or `--json`).
+  - Batch mode (`--memory <mem_id>`) downloads all attachments into `<dir>/<filename>` (default `.`), pre-checking overwrite conflicts before downloading.
+- `mia attachment update <att_id> [--name <filename>] [--source-path <path>] [--description <desc>]`
+  - Edits metadata without re-uploading file bytes (Exit Code `5` on `filename` conflict).
+- `mia attachment delete <att_id>...`
+  - Deletes one or more attachments (uses `/api/batch` with sequential fallback).
 
 ---
 
@@ -235,5 +270,5 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
 | `2` | Usage or validation error (invalid flags, missing scope, invalid slug/tag/content) |
 | `3` | Authentication / authorization error (missing/expired token, invalid login credentials, MFA required, HTTP 401/403) |
 | `4` | Resource not found (HTTP 404 or unknown project slug) |
-| `5` | Conflict (unique slug violation, project has linked memories, `.mia.yaml` already exists) |
+| `5` | Conflict (unique slug violation, project has linked memories, `.mia.yaml` already exists, duplicate attachment filename on same memory, destination file exists on download without `--force`) |
 | `6` | Network / server error (connection failure, timeout, HTTP 429 rate limit, HTTP 5xx) |

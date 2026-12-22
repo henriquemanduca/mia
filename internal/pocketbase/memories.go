@@ -14,7 +14,8 @@ import (
 
 const (
 	memoriesRecordsPath  = "/api/collections/memories/records"
-	memoryMetadataFields = "id,project,title,tags,created,updated,expand.project.slug,expand.project.name"
+	memoryExpand         = "project,attachments_via_memory"
+	memoryMetadataFields = "id,project,title,tags,created,updated,expand.project.slug,expand.project.name,expand.attachments_via_memory.id"
 	getMemoriesChunkSize = 50
 )
 
@@ -31,10 +32,11 @@ type pbMemoryRecord struct {
 			Slug string `json:"slug"`
 			Name string `json:"name"`
 		} `json:"project"`
+		Attachments []pbAttachmentRecord `json:"attachments_via_memory"`
 	} `json:"expand"`
 }
 
-func (r pbMemoryRecord) toDomain(includeContent bool) domain.Memory {
+func (r pbMemoryRecord) toDomain(includeContent, includeAttachments bool) domain.Memory {
 	tags := r.Tags
 	if tags == nil {
 		tags = []string{}
@@ -53,15 +55,24 @@ func (r pbMemoryRecord) toDomain(includeContent bool) domain.Memory {
 	if r.Expand.Project != nil {
 		slug = r.Expand.Project.Slug
 	}
+	var attachments []domain.Attachment
+	if includeAttachments && len(r.Expand.Attachments) > 0 {
+		attachments = make([]domain.Attachment, 0, len(r.Expand.Attachments))
+		for _, a := range r.Expand.Attachments {
+			attachments = append(attachments, a.toDomain())
+		}
+	}
 	return domain.Memory{
-		ID:          r.ID,
-		ProjectID:   r.Project,
-		ProjectSlug: slug,
-		Title:       r.Title,
-		Content:     content,
-		Tags:        tags,
-		Created:     NormalizeTimestamp(r.Created),
-		Updated:     NormalizeTimestamp(r.Updated),
+		ID:              r.ID,
+		ProjectID:       r.Project,
+		ProjectSlug:     slug,
+		Title:           r.Title,
+		Content:         content,
+		Tags:            tags,
+		AttachmentCount: len(r.Expand.Attachments),
+		Attachments:     attachments,
+		Created:         NormalizeTimestamp(r.Created),
+		Updated:         NormalizeTimestamp(r.Updated),
 	}
 }
 
@@ -119,20 +130,20 @@ func (c *Client) CreateMemory(ctx context.Context, input CreateMemoryInput) (dom
 	if err := c.doJSON(ctx, http.MethodPost, memoriesRecordsPath, q, body, &rec, authModeUser, ""); err != nil {
 		return domain.Memory{}, err
 	}
-	return rec.toDomain(true), nil
+	return rec.toDomain(true, false), nil
 }
 
-// GetMemory fetches a single memory record including its full content.
+// GetMemory fetches a single memory record including its full content and attachment metadata.
 func (c *Client) GetMemory(ctx context.Context, id string) (domain.Memory, error) {
 	q := url.Values{}
-	q.Set("expand", "project")
+	q.Set("expand", memoryExpand)
 
 	var rec pbMemoryRecord
 	path := fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(id))
 	if err := c.doJSON(ctx, http.MethodGet, path, q, nil, &rec, authModeUser, ""); err != nil {
 		return domain.Memory{}, err
 	}
-	return rec.toDomain(true), nil
+	return rec.toDomain(true, true), nil
 }
 
 // ListMemories lists or searches memories using progressive disclosure by default.
@@ -168,7 +179,7 @@ func (c *Client) ListMemories(ctx context.Context, opts ListMemoriesOptions) (do
 	q.Set("page", strconv.Itoa(page))
 	q.Set("perPage", strconv.Itoa(perPage))
 	q.Set("sort", sortExpr)
-	q.Set("expand", "project")
+	q.Set("expand", memoryExpand)
 
 	if filter := BuildMemoryFilter(projectID, opts.Scope.Kind, opts.Tags, opts.Query); filter != "" {
 		q.Set("filter", filter)
@@ -184,7 +195,7 @@ func (c *Client) ListMemories(ctx context.Context, opts ListMemoriesOptions) (do
 
 	items := make([]domain.Memory, 0, len(resp.Items))
 	for _, r := range resp.Items {
-		items = append(items, r.toDomain(opts.IncludeContent))
+		items = append(items, r.toDomain(opts.IncludeContent, opts.IncludeContent))
 	}
 	return domain.PageResult[domain.Memory]{
 		Items:      items,
@@ -225,14 +236,14 @@ func (c *Client) UpdateMemory(ctx context.Context, id string, patch MemoryPatch)
 	}
 
 	q := url.Values{}
-	q.Set("expand", "project")
+	q.Set("expand", memoryExpand)
 
 	var rec pbMemoryRecord
 	path := fmt.Sprintf("%s/%s", memoriesRecordsPath, url.PathEscape(id))
 	if err := c.doJSON(ctx, http.MethodPatch, path, q, body, &rec, authModeUser, ""); err != nil {
 		return domain.Memory{}, err
 	}
-	return rec.toDomain(true), nil
+	return rec.toDomain(true, true), nil
 }
 
 // DeleteMemory permanently deletes a memory record by ID.
@@ -282,14 +293,14 @@ func (c *Client) GetMemories(ctx context.Context, ids []string) ([]domain.Memory
 		q.Set("page", "1")
 		q.Set("perPage", strconv.Itoa(len(chunk)))
 		q.Set("skipTotal", "1")
-		q.Set("expand", "project")
+		q.Set("expand", memoryExpand)
 
 		var resp pbListResponse[pbMemoryRecord]
 		if err := c.doJSON(ctx, http.MethodGet, memoriesRecordsPath, q, nil, &resp, authModeUser, ""); err != nil {
 			return nil, err
 		}
 		for _, r := range resp.Items {
-			byID[r.ID] = r.toDomain(true)
+			byID[r.ID] = r.toDomain(true, true)
 		}
 	}
 

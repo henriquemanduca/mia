@@ -79,6 +79,27 @@ mia update <id> --global
 mia delete <id>
 ```
 
+### 5. Attach and Download Files
+
+Files are stored as protected PocketBase attachments (`attachments` collection, up to 25 MiB per file, any MIME type). Downloading requires a short-lived authenticated file token automatically fetched by `mia`.
+
+```bash
+# Attach during creation or update (validates all files locally first)
+mia add --title "Service Architecture" --content "See attached diagram." --attach docs/arch.pdf
+mia update <mem_id> --attach docs/arch.pdf --replace
+
+# Manage attachments directly (aliases: att, file)
+mia attachment add <mem_id> internal/cli/memory.go --description "snapshot"
+mia attachment list <mem_id>
+mia attachment update <att_id> --name "memory-v2.go" --description "updated"
+mia attachment get <att_id> -o ./out/
+mia attachment get <att_id> --stdout
+mia attachment get --memory <mem_id> -o ./bundle/ --force
+mia attachment delete <att_id>
+```
+
+Existing PocketBase instances can be migrated idempotently by running `mia setup` again (it creates missing collections and patches existing ones while preserving field IDs and custom fields).
+
 ## Configuration Precedence
 
 - Server URL: `--url` > `MIA_URL` > `config.yaml`

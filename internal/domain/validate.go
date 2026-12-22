@@ -20,6 +20,14 @@ const (
 	MaxDescriptionRunes = 1000
 	// MaxContentBytes is the maximum allowed UTF-8 byte length for memory content (1 MiB).
 	MaxContentBytes = 1048576
+	// MaxAttachmentBytes is the maximum allowed size for a single uploaded attachment (25 MiB).
+	MaxAttachmentBytes = 26214400
+	// MaxFilenameRunes is the maximum allowed length for an attachment basename.
+	MaxFilenameRunes = 255
+	// MaxSourcePathRunes is the maximum allowed length for an attachment relative source path.
+	MaxSourcePathRunes = 1024
+	// MaxAttachmentDescriptionRunes is the maximum allowed length for an attachment description.
+	MaxAttachmentDescriptionRunes = 500
 )
 
 var (
@@ -79,6 +87,76 @@ func ValidateProjectName(name string) error {
 func ValidateProjectDescription(desc string) error {
 	if utf8.RuneCountInString(desc) > MaxDescriptionRunes {
 		return NewUsageError(fmt.Sprintf("project description exceeds %d characters", MaxDescriptionRunes))
+	}
+	return nil
+}
+
+// ValidateFilename checks that an attachment filename is a safe, non-empty basename.
+func ValidateFilename(name string) error {
+	if name == "" || strings.TrimSpace(name) == "" {
+		return NewUsageError("attachment filename cannot be empty", "pass --name with a valid basename")
+	}
+	if name != strings.TrimSpace(name) {
+		return NewUsageError(fmt.Sprintf("invalid attachment filename %q: leading or trailing whitespace is not allowed", name))
+	}
+	if name == "." || name == ".." {
+		return NewUsageError(fmt.Sprintf("invalid attachment filename %q", name))
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return NewUsageError(fmt.Sprintf("invalid attachment filename %q: path separators are not allowed", name), "use a basename without '/' or '\\'")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return NewUsageError(fmt.Sprintf("invalid attachment filename %q: control characters are not allowed", name))
+		}
+	}
+	if utf8.RuneCountInString(name) > MaxFilenameRunes {
+		return NewUsageError(fmt.Sprintf("attachment filename exceeds %d characters", MaxFilenameRunes))
+	}
+	return nil
+}
+
+// ValidateSourcePath checks that an optional attachment source_path is relative and free of traversal segments.
+func ValidateSourcePath(p string) error {
+	if p == "" {
+		return nil
+	}
+	norm := strings.ReplaceAll(p, `\`, `/`)
+	for _, r := range norm {
+		if r < 0x20 || r == 0x7f {
+			return NewUsageError(fmt.Sprintf("invalid source path %q: control characters are not allowed", p))
+		}
+	}
+	if strings.HasPrefix(norm, "/") {
+		return NewUsageError(fmt.Sprintf("invalid source path %q: must be relative", p), "omit leading '/' or let mia compute it relative to .mia.yaml")
+	}
+	if norm == ".." || strings.HasPrefix(norm, "../") || strings.Contains(norm, "/../") || strings.HasSuffix(norm, "/..") {
+		return NewUsageError(fmt.Sprintf("invalid source path %q: parent traversal ('..') is not allowed", p))
+	}
+	if utf8.RuneCountInString(norm) > MaxSourcePathRunes {
+		return NewUsageError(fmt.Sprintf("source path exceeds %d characters", MaxSourcePathRunes))
+	}
+	return nil
+}
+
+// ValidateAttachmentDescription checks optional attachment description length.
+func ValidateAttachmentDescription(desc string) error {
+	if utf8.RuneCountInString(desc) > MaxAttachmentDescriptionRunes {
+		return NewUsageError(fmt.Sprintf("attachment description exceeds %d characters", MaxAttachmentDescriptionRunes))
+	}
+	return nil
+}
+
+// ValidateAttachmentSize checks that an attachment file size is between 0 and MaxAttachmentBytes (25 MiB).
+func ValidateAttachmentSize(size int64) error {
+	if size < 0 {
+		return NewUsageError("attachment size cannot be negative")
+	}
+	if size > MaxAttachmentBytes {
+		return NewUsageError(
+			fmt.Sprintf("attachment size %d bytes exceeds maximum %d bytes (25 MiB)", size, MaxAttachmentBytes),
+			"max allowed file size per attachment is 25 MiB",
+		)
 	}
 	return nil
 }

@@ -91,6 +91,82 @@ func TestNormalizeAndValidateTags(t *testing.T) {
 	}
 }
 
+func TestValidateFilename(t *testing.T) {
+	valid := []string{"notes.md", "memory.go", "my file (v2).pdf", "Makefile", "a"}
+	for _, name := range valid {
+		if err := ValidateFilename(name); err != nil {
+			t.Errorf("ValidateFilename(%q) unexpected error: %v", name, err)
+		}
+	}
+	invalid := []string{
+		"",
+		"   ",
+		" leading.txt",
+		"trailing.txt ",
+		".",
+		"..",
+		"dir/file.txt",
+		`dir\file.txt`,
+		"bad\x00name.txt",
+		"bad\nname.txt",
+		strings.Repeat("a", MaxFilenameRunes+1),
+	}
+	for _, name := range invalid {
+		if err := ValidateFilename(name); err == nil || ExitCodeOf(err) != ExitUsage {
+			t.Errorf("ValidateFilename(%q) expected usage error, got %v", name, err)
+		}
+	}
+}
+
+func TestValidateSourcePath(t *testing.T) {
+	valid := []string{"", "file.go", "internal/cli/memory.go", `internal\cli\memory.go`, "a/b/c..d.txt"}
+	for _, p := range valid {
+		if err := ValidateSourcePath(p); err != nil {
+			t.Errorf("ValidateSourcePath(%q) unexpected error: %v", p, err)
+		}
+	}
+	invalid := []string{
+		"/etc/passwd",
+		"..",
+		"../secret.txt",
+		"a/../b.txt",
+		"a/b/..",
+		"bad\x00path",
+		"bad\tpath",
+		strings.Repeat("a", MaxSourcePathRunes+1),
+	}
+	for _, p := range invalid {
+		if err := ValidateSourcePath(p); err == nil || ExitCodeOf(err) != ExitUsage {
+			t.Errorf("ValidateSourcePath(%q) expected usage error, got %v", p, err)
+		}
+	}
+}
+
+func TestValidateAttachmentDescriptionAndSize(t *testing.T) {
+	if err := ValidateAttachmentDescription(""); err != nil {
+		t.Fatalf("empty description should be valid: %v", err)
+	}
+	if err := ValidateAttachmentDescription(strings.Repeat("x", MaxAttachmentDescriptionRunes)); err != nil {
+		t.Fatalf("max description should be valid: %v", err)
+	}
+	if err := ValidateAttachmentDescription(strings.Repeat("x", MaxAttachmentDescriptionRunes+1)); err == nil || ExitCodeOf(err) != ExitUsage {
+		t.Fatalf("expected usage error for oversized description, got %v", err)
+	}
+
+	if err := ValidateAttachmentSize(0); err != nil {
+		t.Fatalf("0-byte attachment should be valid: %v", err)
+	}
+	if err := ValidateAttachmentSize(MaxAttachmentBytes); err != nil {
+		t.Fatalf("exact max size should be valid: %v", err)
+	}
+	if err := ValidateAttachmentSize(-1); err == nil || ExitCodeOf(err) != ExitUsage {
+		t.Fatalf("expected usage error for negative size, got %v", err)
+	}
+	if err := ValidateAttachmentSize(MaxAttachmentBytes + 1); err == nil || ExitCodeOf(err) != ExitUsage {
+		t.Fatalf("expected usage error for oversized attachment, got %v", err)
+	}
+}
+
 func TestExitCodeOf(t *testing.T) {
 	cases := []struct {
 		err  error
