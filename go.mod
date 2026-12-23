@@ -1,4 +1,4 @@
-module github.com/henrique/mia
+module github.com/henriquemanduca/mia
 
 go 1.27.4
 

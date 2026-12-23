@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 const (

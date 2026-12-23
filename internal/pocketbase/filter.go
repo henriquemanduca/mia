@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 // EscapeFilterValue escapes backslashes and single quotes for single-quoted PocketBase filter strings.

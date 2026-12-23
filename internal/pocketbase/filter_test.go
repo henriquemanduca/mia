@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 func TestEscapeFilterValue(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 // ResolveProjectSlug resolves the active project slug using precedence:

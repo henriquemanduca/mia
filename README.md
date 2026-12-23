@@ -6,11 +6,38 @@ Built primarily for **AI agents and automations**: 100% non-interactive, determi
 
 See [docs/spec.md](docs/spec.md) for the full technical specification and [SKILL.md](SKILL.md) for AI agent usage instructions.
 
-## Build & Install
+## Install
+
+Prebuilt static binaries for Linux (`amd64` and `arm64`), no Go toolchain or root required:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/henriquemanduca/mia/main/install.sh | sh
+# or
+wget -qO- https://raw.githubusercontent.com/henriquemanduca/mia/main/install.sh | sh
+```
+
+[install.sh](install.sh) downloads the latest release, verifies its SHA-256 checksum, and installs `mia` into `~/.local/bin`. Run it again to upgrade. To pin a version or change the directory, set the variables on `sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/henriquemanduca/mia/main/install.sh | MIA_VERSION=v0.1.0 INSTALL_DIR="$HOME/bin" sh
+```
+
+To uninstall, run `rm ~/.local/bin/mia`. Your configuration stays in `~/.config/mia/`.
+
+## Build from Source
 
 ```bash
 make build      # outputs ./bin/mia
 make install    # installs mia into ~/.local/bin (override with INSTALL_DIR=...)
+```
+
+## Releasing
+
+Pushing a `v*` tag runs [.github/workflows/release.yml](.github/workflows/release.yml), which tests the code and publishes static Linux binaries (`mia_linux_amd64.tar.gz`, `mia_linux_arm64.tar.gz`) and `checksums.txt` to GitHub Releases. [install.sh](install.sh) depends on these file names:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
 ```
 
 ## Quick Start

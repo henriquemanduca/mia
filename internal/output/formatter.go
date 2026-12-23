@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/henrique/mia/internal/domain"
-	"github.com/henrique/mia/internal/pocketbase"
+	"github.com/henriquemanduca/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/pocketbase"
 )
 
 // DefaultSnippetMaxLen is the default excerpt length for --snippet output.

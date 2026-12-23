@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 func readBounded(r io.Reader, maxBytes int) (string, error) {

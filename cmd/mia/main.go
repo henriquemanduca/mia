@@ -6,7 +6,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/henrique/mia/internal/cli"
+	"github.com/henriquemanduca/mia/internal/cli"
 )
 
 var (

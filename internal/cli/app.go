@@ -7,10 +7,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/henrique/mia/internal/config"
-	"github.com/henrique/mia/internal/domain"
-	"github.com/henrique/mia/internal/output"
-	"github.com/henrique/mia/internal/pocketbase"
+	"github.com/henriquemanduca/mia/internal/config"
+	"github.com/henriquemanduca/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/output"
+	"github.com/henriquemanduca/mia/internal/pocketbase"
 )
 
 // VersionInfo holds build-time version metadata injected from cmd/mia/main.go.

@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/henrique/mia/internal/domain"
-	"github.com/henrique/mia/internal/output"
-	"github.com/henrique/mia/internal/pocketbase"
+	"github.com/henriquemanduca/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/output"
+	"github.com/henriquemanduca/mia/internal/pocketbase"
 )
 
 // NewRootCmd constructs the root mia Cobra command tree with all subcommands wired via app.
