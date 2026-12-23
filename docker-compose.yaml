@@ -17,7 +17,7 @@ services:
     # Optional: override CMD to enable settings encryption:
     # command: ["/pb/pocketbase", "serve", "--http=0.0.0.0:8090", "--encryptionEnv=PB_ENCRYPTION_KEY"]
     networks:
-      - pb-proxy-net
+      - server-net
     volumes:
       - mia_pb_data:/pb/pb_data
       # - ./pocketbase/pb_migrations:/pb/pb_migrations
@@ -29,7 +29,7 @@ services:
       retries: 5
 
 networks:
-  pb-proxy-net:
+  server-net:
     external: true
 
 volumes:
