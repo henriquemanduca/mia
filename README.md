@@ -22,6 +22,13 @@ wget -qO- https://raw.githubusercontent.com/henriquemanduca/mia/main/install.sh 
 curl -fsSL https://raw.githubusercontent.com/henriquemanduca/mia/main/install.sh | MIA_VERSION=v0.1.0 INSTALL_DIR="$HOME/bin" sh
 ```
 
+To let AI agents use `mia`, also install the skill ([SKILL.md](SKILL.md)):
+
+```sh
+mkdir -p ~/.agents/skills/mia
+curl -fsSL https://raw.githubusercontent.com/henriquemanduca/mia/main/SKILL.md -o ~/.agents/skills/mia/SKILL.md
+```
+
 To uninstall, run `rm ~/.local/bin/mia`. Your configuration stays in `~/.config/mia/`.
 
 ## Build from Source
