@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 type pbAuthResponse struct {

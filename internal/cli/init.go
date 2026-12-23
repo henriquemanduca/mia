@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/henrique/mia/internal/config"
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/config"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 func newInitCmd(app *App, opts *GlobalOptions) *cobra.Command {

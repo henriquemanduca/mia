@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 func makeTestJWT(exp time.Time) string {

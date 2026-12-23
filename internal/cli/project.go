@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/henrique/mia/internal/domain"
-	"github.com/henrique/mia/internal/pocketbase"
+	"github.com/henriquemanduca/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/pocketbase"
 )
 
 func newProjectCmd(app *App, opts *GlobalOptions) *cobra.Command {

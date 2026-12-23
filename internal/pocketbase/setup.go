@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 const authRule = "@request.auth.id != '' && @request.auth.collectionName = 'users'"

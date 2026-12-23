@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 func strPtr(s string) *string { return &s }

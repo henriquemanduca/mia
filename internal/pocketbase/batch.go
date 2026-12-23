@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/henrique/mia/internal/domain"
+	"github.com/henriquemanduca/mia/internal/domain"
 )
 
 const (

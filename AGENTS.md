@@ -18,6 +18,8 @@
 | `internal/cli/` | Cobra commands, `App` dependency container, and non-interactive input helpers |
 | [schema/pb_schema.json](schema/pb_schema.json) | Importable PocketBase collections snapshot (`projects`, `memories`, `attachments`) |
 | [Makefile](Makefile) | Build, install, `install-skill`, fmt, vet, and test targets |
+| [.goreleaser.yaml](.goreleaser.yaml) | Release binaries (`linux/amd64`, `linux/arm64`), published by `.github/workflows/release.yml` on `v*` tags |
+| [install.sh](install.sh) | POSIX `sh` installer (`curl \| sh`); depends on the archive names set in `.goreleaser.yaml` |
 
 ## Route by task
 
@@ -31,4 +33,4 @@
 ## Rules
 
 - Do not load the whole codebase; follow [map/AGENTS.md](map/AGENTS.md) to load only the cards and source files your change touches.
-- External consumers of this repo: `~/.agents/skills/mia/SKILL.md` (via `make install-skill`) and `~/.local/bin/mia` (via `make install`).
+- External consumers of this repo: `~/.agents/skills/mia/SKILL.md` (via `make install-skill`) and `~/.local/bin/mia` (via `make install` or `install.sh`).
