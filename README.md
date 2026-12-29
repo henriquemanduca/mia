@@ -1,4 +1,4 @@
-# mia
+# Memory-AI (mia)
 
 `mia` is a Linux CLI written in Go for saving and retrieving plain-text memories (documentation, decisions, and findings) per project and globally, backed by an external **PocketBase v0.43+** server.
 
