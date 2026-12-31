@@ -220,6 +220,7 @@ func newAttachmentAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 		sourcePath  string
 		description string
 		replace     bool
+		full        bool
 	)
 
 	cmd := &cobra.Command{
@@ -244,7 +245,7 @@ func newAttachmentAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				return err
 			}
 
-			client, _, err := app.newAuthenticatedClient(cmd.Context(), opts)
+			client, resolved, err := app.newAuthenticatedClient(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -263,10 +264,11 @@ func newAttachmentAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				uploaded = append(uploaded, att)
 			}
 
+			fullOutput := resolveWriteFull(cmd, full, resolved)
 			if len(uploaded) == 1 {
-				return app.formatter(opts).WriteAttachment(uploaded[0])
+				return app.formatter(opts).WriteAttachmentSaved(uploaded[0], "add", fullOutput)
 			}
-			return app.formatter(opts).WriteAttachments(uploaded)
+			return app.formatter(opts).WriteAttachmentsSaved(uploaded, fullOutput)
 		},
 	}
 
@@ -275,6 +277,7 @@ func newAttachmentAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	f.StringVar(&sourcePath, "source-path", "", "Override relative source_path metadata (single file only)")
 	f.StringVar(&description, "description", "", "Optional short description for the attachment(s)")
 	f.BoolVar(&replace, "replace", false, "Overwrite existing attachment with the same filename in place")
+	f.BoolVar(&full, "full", false, "Print full attachment metadata after uploading (overrides write_output config)")
 	return cmd
 }
 
@@ -527,6 +530,7 @@ func newAttachmentUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 		name        string
 		sourcePath  string
 		description string
+		full        bool
 	)
 
 	cmd := &cobra.Command{
@@ -566,7 +570,7 @@ func newAttachmentUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				)
 			}
 
-			client, _, err := app.newAuthenticatedClient(cmd.Context(), opts)
+			client, resolved, err := app.newAuthenticatedClient(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -575,7 +579,8 @@ func newAttachmentUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.formatter(opts).WriteAttachment(updated)
+			fullOutput := resolveWriteFull(cmd, full, resolved)
+			return app.formatter(opts).WriteAttachmentSaved(updated, "update", fullOutput)
 		},
 	}
 
@@ -583,6 +588,7 @@ func newAttachmentUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	f.StringVar(&name, "name", "", "New stored attachment filename")
 	f.StringVar(&sourcePath, "source-path", "", "New relative source_path metadata")
 	f.StringVar(&description, "description", "", "New short description")
+	f.BoolVar(&full, "full", false, "Print full attachment metadata after updating (overrides write_output config)")
 	return cmd
 }
 

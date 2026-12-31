@@ -70,13 +70,16 @@ func newAuthLoginCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				return err
 			}
 
-			// Never persist passwords to disk.
-			if err := store.Save(resolved.ConfigPath, config.Config{
-				URL:    client.BaseURL(),
-				Token:  session.Token,
-				Email:  session.Email,
-				UserID: session.UserID,
-			}); err != nil {
+			// Never persist passwords to disk; preserve existing non-auth settings (e.g., write_output).
+			existing, _, err := store.Load(resolved.ConfigPath)
+			if err != nil {
+				return err
+			}
+			existing.URL = client.BaseURL()
+			existing.Token = session.Token
+			existing.Email = session.Email
+			existing.UserID = session.UserID
+			if err := store.Save(resolved.ConfigPath, existing); err != nil {
 				return err
 			}
 

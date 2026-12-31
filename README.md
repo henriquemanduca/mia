@@ -89,7 +89,7 @@ This writes `.mia.yaml` with `project: my-app`.
 ### 4. Store and Retrieve Memories
 
 ```bash
-# Add via flag, file, or stdin
+# Add via flag, file, or stdin (prints a compact confirmation by default; pass --full or --json for the full record)
 mia add --title "Use PocketBase v0.23+" --content "Single binary REST backend." --tag adr,backend
 mia add --title "Architecture Notes" --file docs/arch.md --tag doc
 echo "Always validate tags" | mia add --title "Tag Rule" --global --tag convention
@@ -138,8 +138,9 @@ Existing PocketBase instances can be migrated idempotently by running `mia setup
 
 - Server URL: `--url` > `MIA_URL` > `config.yaml`
 - Token: `MIA_TOKEN` > `config.yaml`
-- Config file: `--config` > `MIA_CONFIG` > `$XDG_CONFIG_HOME/mia/config.yaml` > `~/.config/mia/config.yaml`
+- Config file: `--config` > `MIA_CONFIG` > `$XDG_CONFIG_HOME/mia/config.yaml` > `~/.config/mia/config.yaml` (run `mia config get` to print the active path)
 - Project: `--project` > `MIA_PROJECT` > nearest `.mia.yaml` walking upward (no implicit global default)
+- Write output: `--full` / `--full=false` > `MIA_WRITE_OUTPUT` > `config.yaml` (`write_output: compact|full`, default `compact`; `--json` always returns the full record)
 
 Headless re-authentication: set `MIA_EMAIL` and `MIA_PASSWORD` in the environment to automatically obtain a new JWT when a stored token expires or returns HTTP 401.
 

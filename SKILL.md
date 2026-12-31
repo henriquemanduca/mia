@@ -13,6 +13,7 @@ Use `mia` to persist and recall concise, durable plain-text memories across sess
    - Start with `mia list` or `mia search "<query>"` (metadata only by default — zero body tokens spent).
    - Add `--snippet` when you need a quick ~160-char excerpt around matches.
    - Fetch full text only for relevant IDs with `mia get <id>` (or `mia get <id> --raw` when piping).
+   - Write commands (`add`, `update`, `attachment add/update`, `project create/update`) return concise single-line confirmations by default in text mode (`--full` or `write_output: full` restores full output; `--json` always returns the full JSON record).
 2. **Be explicit about scope**:
    - Project precedence: `--project <slug>` > `MIA_PROJECT` > nearest `.mia.yaml`.
    - `mia list` and `mia search` only query the active project by default.

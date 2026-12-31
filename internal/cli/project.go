@@ -29,13 +29,14 @@ func newProjectCreateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	var (
 		name        string
 		description string
+		full        bool
 	)
 	cmd := &cobra.Command{
 		Use:   "create <slug>",
 		Short: "Create a new project",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, _, err := app.newAuthenticatedClient(cmd.Context(), opts)
+			client, resolved, err := app.newAuthenticatedClient(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -43,11 +44,13 @@ func newProjectCreateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.formatter(opts).WriteProject(proj)
+			fullOutput := resolveWriteFull(cmd, full, resolved)
+			return app.formatter(opts).WriteProjectSaved(proj, "create", fullOutput)
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "Human-readable project name")
 	cmd.Flags().StringVar(&description, "description", "", "Project description")
+	cmd.Flags().BoolVar(&full, "full", false, "Print full project metadata after creating (overrides write_output config)")
 	return cmd
 }
 
@@ -107,6 +110,7 @@ func newProjectUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	var (
 		name        string
 		description string
+		full        bool
 	)
 	cmd := &cobra.Command{
 		Use:   "update <slug>",
@@ -124,7 +128,7 @@ func newProjectUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				return domain.NewUsageError("no fields specified to update", "pass --name and/or --description")
 			}
 
-			client, _, err := app.newAuthenticatedClient(cmd.Context(), opts)
+			client, resolved, err := app.newAuthenticatedClient(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -136,11 +140,13 @@ func newProjectUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return app.formatter(opts).WriteProject(updated)
+			fullOutput := resolveWriteFull(cmd, full, resolved)
+			return app.formatter(opts).WriteProjectSaved(updated, "update", fullOutput)
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "Updated project name")
 	cmd.Flags().StringVar(&description, "description", "", "Updated project description")
+	cmd.Flags().BoolVar(&full, "full", false, "Print full project metadata after updating (overrides write_output config)")
 	return cmd
 }
 

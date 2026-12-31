@@ -46,6 +46,7 @@ func NewRootCmd(app *App) (*cobra.Command, *GlobalOptions) {
 		newAttachmentCmd(app, opts),
 		newProjectCmd(app, opts),
 		newInitCmd(app, opts),
+		newConfigCmd(app, opts),
 		newAuthCmd(app, opts),
 		newSetupCmd(app, opts),
 		newVersionCmd(app, opts),

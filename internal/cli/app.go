@@ -7,6 +7,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/henriquemanduca/mia/internal/config"
 	"github.com/henriquemanduca/mia/internal/domain"
 	"github.com/henriquemanduca/mia/internal/output"
@@ -158,6 +160,13 @@ func (a *App) configStore() *config.Store {
 
 func (a *App) formatter(opts *GlobalOptions) *output.Formatter {
 	return output.NewFormatter(a.Out, a.ErrOut, opts.JSON)
+}
+
+func resolveWriteFull(cmd *cobra.Command, fullFlag bool, resolved config.ResolvedConfig) bool {
+	if cmd.Flags().Changed("full") {
+		return fullFlag
+	}
+	return resolved.WriteOutput == config.WriteOutputFull
 }
 
 func (a *App) newClient(resolved config.ResolvedConfig, opts *GlobalOptions) (*pocketbase.Client, error) {

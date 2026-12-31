@@ -21,6 +21,7 @@ func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 		attachPaths []string
 		project     string
 		global      bool
+		full        bool
 	)
 
 	cmd := &cobra.Command{
@@ -66,7 +67,7 @@ func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				}
 			}
 
-			client, _, err := app.newAuthenticatedClient(cmd.Context(), opts)
+			client, resolved, err := app.newAuthenticatedClient(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -120,7 +121,8 @@ func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				mem.AttachmentCount = len(uploaded)
 			}
 
-			return app.formatter(opts).WriteMemory(mem, false)
+			fullOutput := resolveWriteFull(cmd, full, resolved)
+			return app.formatter(opts).WriteMemorySaved(mem, "add", fullOutput)
 		},
 	}
 
@@ -132,6 +134,7 @@ func newAddCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	f.StringArrayVar(&attachPaths, "attach", nil, "Attach file(s) to the new memory (repeatable)")
 	f.StringVarP(&project, "project", "p", "", "Target project slug")
 	f.BoolVar(&global, "global", false, "Store as a global memory (no project)")
+	f.BoolVar(&full, "full", false, "Print full memory record after saving (overrides write_output config)")
 	return cmd
 }
 
@@ -286,6 +289,7 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 		replace      bool
 		project      string
 		global       bool
+		full         bool
 	)
 
 	cmd := &cobra.Command{
@@ -360,10 +364,11 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 				)
 			}
 
-			client, _, err := app.newAuthenticatedClient(cmd.Context(), opts)
+			client, resolved, err := app.newAuthenticatedClient(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
+			fullOutput := resolveWriteFull(cmd, full, resolved)
 
 			if hasTagDelta {
 				addTags, err := domain.NormalizeAndValidateTags(addTagsRaw)
@@ -417,13 +422,15 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 						return err
 					}
 				}
-				updated, err = client.GetMemory(cmd.Context(), id)
-				if err != nil {
-					return err
+				if opts.JSON || fullOutput {
+					updated, err = client.GetMemory(cmd.Context(), id)
+					if err != nil {
+						return err
+					}
 				}
 			}
 
-			return app.formatter(opts).WriteMemory(updated, false)
+			return app.formatter(opts).WriteMemorySaved(updated, "update", fullOutput)
 		},
 	}
 
@@ -439,6 +446,7 @@ func newUpdateCmd(app *App, opts *GlobalOptions) *cobra.Command {
 	f.BoolVar(&replace, "replace", false, "Overwrite existing attachment with the same filename in place (with --attach)")
 	f.StringVarP(&project, "project", "p", "", "Move memory to another project slug")
 	f.BoolVar(&global, "global", false, "Move memory to global scope (no project)")
+	f.BoolVar(&full, "full", false, "Print full memory record after updating (overrides write_output config)")
 	return cmd
 }
 

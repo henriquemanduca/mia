@@ -128,6 +128,7 @@ url: https://pb.example.com
 token: <jwt>
 email: agent@example.com
 user_id: <id>
+write_output: compact # optional: "compact" (default) or "full"
 ```
 
 Passwords are **never** written to disk.
@@ -140,6 +141,7 @@ Passwords are **never** written to disk.
 | `MIA_URL` | Override PocketBase server URL |
 | `MIA_TOKEN` | Override JWT token (bypasses disk write on refresh) |
 | `MIA_PROJECT` | Override active project slug |
+| `MIA_WRITE_OUTPUT` | Override write command text output mode (`compact` or `full`) |
 | `MIA_EMAIL` | Default login email / headless re-auth email |
 | `MIA_PASSWORD` | Headless login / re-auth password (never saved) |
 | `MIA_SUPERUSER_EMAIL` | Superuser email for `mia setup` |
@@ -201,6 +203,7 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
 
 ### Setup & Auth
 - `mia setup [--url <url>] --email <email> [--password <pw> | --password-stdin] [--create-user --user-email <email> --user-password <pw> [--user-name <name>]] [--save-url]`
+- `mia config get` (prints the resolved `config.yaml` path, or `{"config_path":"..."}` with `--json`)
 - `mia auth login [--url <url>] [--email <email>] [--password <pw> | --password-stdin]`
 - `mia auth refresh`
 - `mia auth status`
@@ -208,15 +211,15 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
 
 ### Project Binding & Management
 - `mia init <slug> [--create] [--name <name>] [--description <desc>] [--force] [--offline]`
-- `mia project create <slug> [--name <name>] [--description <desc>]` (alias: `proj`)
+- `mia project create <slug> [--name <name>] [--description <desc>] [--full]` (alias: `proj`)
 - `mia project list [--page <n>] [--per-page <n>] [--sort <expr>]`
 - `mia project get <slug>`
-- `mia project update <slug> [--name <name>] [--description <desc>]`
+- `mia project update <slug> [--name <name>] [--description <desc>] [--full]`
 - `mia project delete <slug> [--force | --orphan]`
   - Blocks with Exit Code `5` if linked memories exist unless `--force` (delete memories + project) or `--orphan` (set `project = ""` on linked memories, then delete project).
 
 ### Memories (root verbs)
-- `mia add --title <title> [--content <text> | --file <path|->] [--tag <t>...] [--attach <path>...] [--project <slug> | --global]`
+- `mia add --title <title> [--content <text> | --file <path|->] [--tag <t>...] [--attach <path>...] [--project <slug> | --global] [--full]`
   - Reads stdin automatically when neither `--content` nor `--file` is set and stdin is not a TTY.
   - Validates all `--attach` files locally before creating the memory; if a remote upload fails after creation, the memory is preserved and the error includes the memory ID and retry hint.
 - `mia get <id>... [--raw]`
@@ -224,7 +227,7 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
 - `mia list [--project <slug> | --global | --include-global | --all] [--tag <t>...] [--limit <n>] [--page <n>] [--sort <expr>] [--snippet | --full]`
 - `mia search <query> [--project <slug> | --global | --include-global | --all] [--tag <t>...] [--limit <n>] [--page <n>] [--sort <expr>] [--snippet | --full]`
   - Default `list`/`search` omits `content` and attachment details on the wire via PocketBase `fields` parameter (progressive disclosure), displaying only compact file counts (`(1 file)` / `(N files)` in text, `attachment_count` in JSON).
-- `mia update <id> [--title <title>] [--content <text> | --file <path|-> | --content-stdin] [--tags <csv>] [--add-tag <t>...] [--remove-tag <t>...] [--attach <path>...] [--replace] [--project <slug> | --global]`
+- `mia update <id> [--title <title>] [--content <text> | --file <path|-> | --content-stdin] [--tags <csv>] [--add-tag <t>...] [--remove-tag <t>...] [--attach <path>...] [--replace] [--project <slug> | --global] [--full]`
   - Never auto-reads stdin; only reads stdin when `--file -` or `--content-stdin` is explicitly passed.
   - `--attach` counts as a valid update even without other flags; `--replace` overwrites matching filenames in place.
   - Fails with Exit Code `2` if no update fields are specified.
@@ -232,13 +235,13 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
 - `mia version`
 
 ### Attachments (aliases: `att`, `file`)
-- `mia attachment add <mem_id> <path>... [--name <filename>] [--source-path <path>] [--description <desc>] [--replace]`
+- `mia attachment add <mem_id> <path>... [--name <filename>] [--source-path <path>] [--description <desc>] [--replace] [--full]`
   - `--name` and `--source-path` require a single file. Duplicate `filename` fails with Exit Code `5` unless `--replace` is passed (updates in place via `PATCH`, preserving attachment ID).
 - `mia attachment list <mem_id> [--page <n>] [--per-page <n>] [--sort <expr>]`
 - `mia attachment get [<att_id> | --memory <mem_id>] [-o <file|dir>] [--stdout] [--force]`
   - Single attachment saves to `./<filename>` by default (or `-o <file|dir>`); refuses to overwrite without `--force` (Exit Code `5`). `--stdout` streams raw bytes (cannot be combined with `--memory`, `-o`, `--force`, or `--json`).
   - Batch mode (`--memory <mem_id>`) downloads all attachments into `<dir>/<filename>` (default `.`), pre-checking overwrite conflicts before downloading.
-- `mia attachment update <att_id> [--name <filename>] [--source-path <path>] [--description <desc>]`
+- `mia attachment update <att_id> [--name <filename>] [--source-path <path>] [--description <desc>] [--full]`
   - Edits metadata without re-uploading file bytes (Exit Code `5` on `filename` conflict).
 - `mia attachment delete <att_id>...`
   - Deletes one or more attachments (uses `/api/batch` with sequential fallback).
@@ -248,6 +251,7 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
 ## 8. Output Formats
 
 - **Default (text/Markdown)**: compact, low-token representation:
+  - Write commands (`add`, `update`, `attachment add/update`, `project create/update`) emit a single-line confirmation by default (`saved memory <id>`, `saved memory <id> (N files)`, `updated memory <id>`, `saved attachment <id>`, `saved N attachments (<id1>, <id2>)`, `updated attachment <id>`, `created project "<slug>"`, `updated project "<slug>"`). Precedence for full text output: `--full` / `--full=false` > `MIA_WRITE_OUTPUT` > `config.yaml` (`write_output: compact|full`) > `compact`.
   - List/search metadata line:
     ```text
     - [mem_id] (proj-slug) Title text [tag1, tag2] 2026-12-20T16:20:00Z
@@ -256,7 +260,7 @@ Global flags: `--json`, `--url`, `--config`, `--timeout` (default `15s`).
   - `--snippet` appends an indented ~160-char excerpt centered on the first query match.
   - `--full` prints each memory's header + full body separated by `---`.
   - `get <id>` prints a compact Markdown header + `---` + full plain-text content.
-- **`--json`**: deterministic `snake_case` JSON on `stdout`. Metadata list/search items omit `content`. Errors print `{"error":{"code":"...","message":"...","hint":"..."}}` to `stderr`.
+- **`--json`**: deterministic `snake_case` JSON on `stdout`. Metadata list/search items omit `content`; write commands always return the full JSON record regardless of `write_output` mode. Errors print `{"error":{"code":"...","message":"...","hint":"..."}}` to `stderr`.
 - **`--raw` (`get` single ID)**: writes raw `content` directly to `stdout` without decoration.
 
 ---

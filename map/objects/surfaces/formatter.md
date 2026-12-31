@@ -15,13 +15,13 @@ The stdout/stderr presentation layer (`output.Formatter`) that renders memories,
 
 ## Why this shape
 
-AI agents pay per token, so default output is compact one-line metadata (`- [id] (scope) Title [tags] (N files) timestamp`) with optional ~160-char `--snippet` excerpts centered on query matches, while `--json` emits deterministic `snake_case` JSON (with `SetEscapeHTML(false)`) and structured JSON errors on `stderr`.
+AI agents pay per token, so default output is compact one-line metadata (`- [id] (scope) Title [tags] (N files) timestamp`) with optional ~160-char `--snippet` excerpts centered on query matches, and mutating write commands (`add`, `update`, `attachment add/update`, `project create/update`) emit single-line confirmations by default in text mode (overridable via `--full`, `MIA_WRITE_OUTPUT`, or `write_output: full`). `--json` always emits full deterministic `snake_case` JSON records (with `SetEscapeHTML(false)`) and structured JSON errors on `stderr`.
 
 ## Shape
 
 - Core struct & views: `DefaultSnippetMaxLen = 160`, `AuthStatusView` (never includes raw JWT), `ActionResult`, `Formatter` (`Out`, `ErrOut`, `JSON`), `NewFormatter` — `internal/output/formatter.go:15-51`
 - Error output: `WriteError` extracts `domain.AppError` `Code`, `Message`, `Hint` to `ErrOut` — `internal/output/formatter.go:54-92`
-- Renderers: `WriteMemory`, `WriteMemoriesDetail`, `WriteMemoryList`, `WriteAttachment*`, `WriteDownloadResult*`, `WriteProject*`, `WriteAction`, `WriteAuthStatus`, `WriteSetupReport` — `internal/output/formatter.go:102-496`
+- Renderers: `WriteMemory`, `WriteMemorySaved`, `WriteMemoriesDetail`, `WriteMemoryList`, `WriteAttachment*` (including `WriteAttachmentSaved`, `WriteAttachmentsSaved`), `WriteDownloadResult*`, `WriteProject*` (including `WriteProjectSaved`), `WriteAction`, `WriteConfigPath`, `WriteAuthStatus`, `WriteSetupReport` — `internal/output/formatter.go`
 - Snippet extraction: `ExtractSnippet(content, query, maxLen)` tokenizes via `pocketbase.TokenizeQuery` — `internal/output/formatter.go:11`, `499-555`
 
 ## Connected to

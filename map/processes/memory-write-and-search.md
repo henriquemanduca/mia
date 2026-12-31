@@ -27,7 +27,7 @@ Input is CLI flags (`--project`, `--global`, `--include-global`, `--all`, `--tag
 3. Validate title, content, tags (`NormalizeAndValidateTags`), and any `--attach` files locally before calling PocketBase (`internal/domain/validate.go:56-77`, `167-194`, `internal/cli/memory.go:15-135`).
 4. For `list`/`search`, build the PocketBase filter via `BuildMemoryFilter` (`EscapeFilterValue`, `EscapeLikeFilterValue`, `TokenizeQuery`) matching `title`, `content`, `tags`, and `attachments_via_memory.{filename,description,source_path}` (`internal/pocketbase/filter.go:11-97`).
 5. Fetch via `ListMemories` (omitting `content` via `fields` unless `--snippet`/`--full` is set) or `GetMemory`/`GetMemories` (`skipTotal=1`) (`internal/pocketbase/memories.go:137-208`, `257-318`).
-6. Render compact text, `--snippet` (`ExtractSnippet`), `--full`, `--raw`, or `--json` via `Formatter` (`internal/output/formatter.go:102-263`, `499-555`).
+6. Render compact single-line confirmation on `add`/`update` (or full text when `--full`, `MIA_WRITE_OUTPUT=full`, or `write_output: full`), compact list/search metadata, `--snippet` (`ExtractSnippet`), `--full`, `--raw`, or full `--json` via `Formatter` (`internal/output/formatter.go`).
 
 ## If you change this
 

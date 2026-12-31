@@ -1123,3 +1123,282 @@ func TestAttachmentsEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected cascade delete to remove all attachments, remaining=%d", len(pb.attachments))
 	}
 }
+
+func TestWriteOutputModesAndPrecedence(t *testing.T) {
+	pb := newMockPB(t)
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "config.yaml")
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f1 := filepath.Join(repoDir, "one.txt")
+	f2 := filepath.Join(repoDir, "two.txt")
+	f3 := filepath.Join(repoDir, "three.txt")
+	for _, p := range []string{f1, f2, f3} {
+		if err := os.WriteFile(p, []byte("file payload"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runner := &cliRunner{
+		cfgPath: cfgPath,
+		workDir: repoDir,
+		env:     map[string]string{},
+		now:     pb.now,
+	}
+
+	// Setup and login.
+	if code, _, errOut := runner.run(t, "adminpass\n", false,
+		"setup", "--url", pb.server.URL,
+		"--email", "admin@example.com", "--password-stdin",
+		"--create-user", "--user-email", "agent@example.com", "--user-password", "userpass123",
+		"--save-url",
+	); code != domain.ExitOK {
+		t.Fatalf("setup failed (%d): %s", code, errOut)
+	}
+	if code, _, errOut := runner.run(t, "userpass123\n", false, "auth", "login", "--email", "agent@example.com", "--password-stdin"); code != domain.ExitOK {
+		t.Fatalf("login failed (%d): %s", code, errOut)
+	}
+
+	// 1. Default compact mode across all 6 write commands.
+	code, out, errOut := runner.run(t, "", true, "project", "create", "alpha", "--name", "Alpha", "--description", "Alpha description")
+	if code != domain.ExitOK || out != "created project \"alpha\"\n" {
+		t.Fatalf("project create compact = (%d) %q / %s", code, out, errOut)
+	}
+	code, out, errOut = runner.run(t, "", true, "project", "update", "alpha", "--description", "Alpha v2")
+	if code != domain.ExitOK || out != "updated project \"alpha\"\n" {
+		t.Fatalf("project update compact = (%d) %q / %s", code, out, errOut)
+	}
+	if code, _, errOut := runner.run(t, "", true, "init", "alpha"); code != domain.ExitOK {
+		t.Fatalf("init failed (%d): %s", code, errOut)
+	}
+
+	code, out, errOut = runner.run(t, "", true, "add", "--title", "Compact Mem", "--content", "very verbose body text")
+	if code != domain.ExitOK || !strings.HasPrefix(out, "saved memory mem_") || !strings.HasSuffix(out, "\n") || strings.Contains(out, "very verbose body text") {
+		t.Fatalf("add compact = (%d) %q / %s", code, out, errOut)
+	}
+	memID := strings.TrimPrefix(strings.TrimSpace(out), "saved memory ")
+
+	code, out, errOut = runner.run(t, "", true, "add", "--title", "Compact Mem Att", "--content", "hidden body", "--attach", f1)
+	if code != domain.ExitOK || !strings.HasPrefix(out, "saved memory mem_") || !strings.HasSuffix(out, " (1 file)\n") || strings.Contains(out, "hidden body") {
+		t.Fatalf("add --attach compact = (%d) %q / %s", code, out, errOut)
+	}
+
+	code, out, errOut = runner.run(t, "", true, "update", memID, "--title", "Compact Mem Updated")
+	if code != domain.ExitOK || out != fmt.Sprintf("updated memory %s\n", memID) {
+		t.Fatalf("update compact = (%d) %q / %s", code, out, errOut)
+	}
+
+	code, out, errOut = runner.run(t, "", true, "attachment", "add", memID, f1)
+	if code != domain.ExitOK || !strings.HasPrefix(out, "saved attachment att_") || !strings.HasSuffix(out, "\n") || strings.Contains(out, "one.txt") {
+		t.Fatalf("attachment add (1) compact = (%d) %q / %s", code, out, errOut)
+	}
+	att1ID := strings.TrimPrefix(strings.TrimSpace(out), "saved attachment ")
+
+	code, out, errOut = runner.run(t, "", true, "attachment", "add", memID, f2, f3)
+	if code != domain.ExitOK || !strings.HasPrefix(out, "saved 2 attachments (") || !strings.HasSuffix(out, ")\n") || strings.Contains(out, "two.txt") {
+		t.Fatalf("attachment add (2) compact = (%d) %q / %s", code, out, errOut)
+	}
+
+	code, out, errOut = runner.run(t, "", true, "attachment", "update", att1ID, "--description", "short note")
+	if code != domain.ExitOK || out != fmt.Sprintf("updated attachment %s\n", att1ID) {
+		t.Fatalf("attachment update compact = (%d) %q / %s", code, out, errOut)
+	}
+
+	// 2. Explicit --full restores full text output for all 6 write commands.
+	code, out, errOut = runner.run(t, "", true, "project", "create", "beta", "--description", "Beta desc", "--full")
+	if code != domain.ExitOK || !strings.Contains(out, "# beta") || !strings.Contains(out, "Beta desc") {
+		t.Fatalf("project create --full = (%d) %q / %s", code, out, errOut)
+	}
+	code, out, errOut = runner.run(t, "", true, "project", "update", "beta", "--description", "Beta v2", "--full")
+	if code != domain.ExitOK || !strings.Contains(out, "# beta") || !strings.Contains(out, "Beta v2") {
+		t.Fatalf("project update --full = (%d) %q / %s", code, out, errOut)
+	}
+	code, out, errOut = runner.run(t, "", true, "add", "--title", "Full Mem", "--content", "shown body text", "--full")
+	if code != domain.ExitOK || !strings.Contains(out, "# Full Mem") || !strings.Contains(out, "shown body text") {
+		t.Fatalf("add --full = (%d) %q / %s", code, out, errOut)
+	}
+	code, out, errOut = runner.run(t, "", true, "update", memID, "--title", "Full Updated", "--full")
+	if code != domain.ExitOK || !strings.Contains(out, "# Full Updated") || !strings.Contains(out, "very verbose body text") {
+		t.Fatalf("update --full = (%d) %q / %s", code, out, errOut)
+	}
+	code, out, errOut = runner.run(t, "", true, "attachment", "add", memID, f1, "--name", "one-full.txt", "--full")
+	if code != domain.ExitOK || !strings.Contains(out, "# one-full.txt") {
+		t.Fatalf("attachment add --full = (%d) %q / %s", code, out, errOut)
+	}
+	code, out, errOut = runner.run(t, "", true, "attachment", "update", att1ID, "--description", "full note", "--full")
+	if code != domain.ExitOK || !strings.Contains(out, "# one.txt") || !strings.Contains(out, "full note") {
+		t.Fatalf("attachment update --full = (%d) %q / %s", code, out, errOut)
+	}
+
+	// 3. config.yaml write_output: full makes writes full by default and survives auth login.
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, append(rawCfg, []byte("write_output: full\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runner.run(t, "userpass123\n", false, "auth", "login", "--email", "agent@example.com", "--password-stdin"); code != domain.ExitOK {
+		t.Fatalf("re-login failed (%d): %s", code, errOut)
+	}
+	afterLoginCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(afterLoginCfg), "write_output: full") {
+		t.Fatalf("auth login wiped write_output from config.yaml:\n%s", string(afterLoginCfg))
+	}
+
+	code, out, errOut = runner.run(t, "", true, "add", "--title", "Config Full", "--content", "body from config full")
+	if code != domain.ExitOK || !strings.Contains(out, "# Config Full") || !strings.Contains(out, "body from config full") {
+		t.Fatalf("config write_output: full add = (%d) %q / %s", code, out, errOut)
+	}
+
+	// --full=false overrides config.yaml write_output: full.
+	code, out, errOut = runner.run(t, "", true, "update", memID, "--title", "Override Compact", "--full=false")
+	if code != domain.ExitOK || out != fmt.Sprintf("updated memory %s\n", memID) {
+		t.Fatalf("--full=false override = (%d) %q / %s", code, out, errOut)
+	}
+
+	// MIA_WRITE_OUTPUT=compact overrides config.yaml write_output: full.
+	runner.env["MIA_WRITE_OUTPUT"] = "compact"
+	code, out, errOut = runner.run(t, "", true, "update", memID, "--title", "Env Compact")
+	if code != domain.ExitOK || out != fmt.Sprintf("updated memory %s\n", memID) {
+		t.Fatalf("MIA_WRITE_OUTPUT=compact override = (%d) %q / %s", code, out, errOut)
+	}
+	// --full overrides MIA_WRITE_OUTPUT=compact.
+	code, out, errOut = runner.run(t, "", true, "update", memID, "--title", "Flag Full", "--full")
+	if code != domain.ExitOK || !strings.Contains(out, "# Flag Full") {
+		t.Fatalf("--full override env compact = (%d) %q / %s", code, out, errOut)
+	}
+
+	// MIA_WRITE_OUTPUT=full overrides default/compact config, and --full=false overrides it.
+	if err := os.WriteFile(cfgPath, []byte(strings.ReplaceAll(string(afterLoginCfg), "write_output: full", "write_output: compact")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner.env["MIA_WRITE_OUTPUT"] = "full"
+	code, out, errOut = runner.run(t, "", true, "update", memID, "--title", "Env Full")
+	if code != domain.ExitOK || !strings.Contains(out, "# Env Full") {
+		t.Fatalf("MIA_WRITE_OUTPUT=full override = (%d) %q / %s", code, out, errOut)
+	}
+	code, out, errOut = runner.run(t, "", true, "update", memID, "--title", "Flag False Over Env", "--full=false")
+	if code != domain.ExitOK || out != fmt.Sprintf("updated memory %s\n", memID) {
+		t.Fatalf("--full=false override env full = (%d) %q / %s", code, out, errOut)
+	}
+
+	// 4. --json always returns full JSON record even in compact mode / with --full=false.
+	runner.env["MIA_WRITE_OUTPUT"] = "compact"
+	code, out, errOut = runner.run(t, "", true, "--json", "add", "--title", "JSON Full", "--content", "json body always present", "--full=false")
+	if code != domain.ExitOK {
+		t.Fatalf("add --json --full=false failed (%d): %s", code, errOut)
+	}
+	var jsonMem domain.Memory
+	if err := json.Unmarshal([]byte(out), &jsonMem); err != nil || jsonMem.ContentValue() != "json body always present" {
+		t.Fatalf("expected full JSON memory even with --full=false, err=%v out=%s", err, out)
+	}
+
+	code, out, errOut = runner.run(t, "", true, "--json", "attachment", "add", memID, f1, "--name", "single-json.txt", "--full=false")
+	if code != domain.ExitOK {
+		t.Fatalf("attachment add (1) --json failed (%d): %s", code, errOut)
+	}
+	var singleAtt domain.Attachment
+	if err := json.Unmarshal([]byte(out), &singleAtt); err != nil || singleAtt.Filename != "single-json.txt" {
+		t.Fatalf("expected single attachment JSON object, err=%v out=%s", err, out)
+	}
+
+	code, out, errOut = runner.run(t, "", true, "--json", "attachment", "add", memID, f2, f3, "--replace", "--full=false")
+	if code != domain.ExitOK {
+		t.Fatalf("attachment add (2) --json failed (%d): %s", code, errOut)
+	}
+	var multiAtts []domain.Attachment
+	if err := json.Unmarshal([]byte(out), &multiAtts); err != nil || len(multiAtts) != 2 {
+		t.Fatalf("expected attachment JSON array, err=%v out=%s", err, out)
+	}
+
+	// 5. Invalid MIA_WRITE_OUTPUT and invalid config.yaml write_output return ExitUsage.
+	runner.env["MIA_WRITE_OUTPUT"] = "invalid"
+	if code, _, _ := runner.run(t, "", true, "project", "update", "alpha", "--name", "X"); code != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for invalid MIA_WRITE_OUTPUT, got %d", code)
+	}
+	delete(runner.env, "MIA_WRITE_OUTPUT")
+	if err := os.WriteFile(cfgPath, []byte(strings.ReplaceAll(string(afterLoginCfg), "write_output: full", "write_output: invalid")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runner.run(t, "", true, "project", "update", "alpha", "--name", "X"); code != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for invalid config write_output, got %d", code)
+	}
+}
+
+func TestConfigGetCommand(t *testing.T) {
+	tmp := t.TempDir()
+	homeDir := filepath.Join(tmp, "home")
+	xdgDir := filepath.Join(tmp, "xdg")
+	envCfg := filepath.Join(tmp, "env-config.yaml")
+	flagCfg := filepath.Join(tmp, "flag-config.yaml")
+
+	run := func(env map[string]string, args ...string) (int, string, string) {
+		var out, errBuf bytes.Buffer
+		app := NewApp(
+			WithIO(strings.NewReader(""), &out, &errBuf),
+			WithIsStdinTTY(func() bool { return true }),
+			WithGetwd(func() (string, error) { return tmp, nil }),
+			WithEnv(func(k string) (string, bool) {
+				v, ok := env[k]
+				return v, ok
+			}),
+			WithHomeDir(func() (string, error) { return homeDir, nil }),
+		)
+		code := Execute(context.Background(), app, args)
+		return code, out.String(), errBuf.String()
+	}
+
+	// Default path when no env/flag is set and file does not exist.
+	wantHome := filepath.Join(homeDir, ".config", "mia", "config.yaml")
+	if code, out, errOut := run(map[string]string{}, "config", "get"); code != domain.ExitOK || out != wantHome+"\n" {
+		t.Fatalf("default config get = (%d) %q / %s; want %q", code, out, errOut, wantHome+"\n")
+	}
+
+	// XDG_CONFIG_HOME override.
+	wantXDG := filepath.Join(xdgDir, "mia", "config.yaml")
+	if code, out, errOut := run(map[string]string{"XDG_CONFIG_HOME": xdgDir}, "config", "get"); code != domain.ExitOK || out != wantXDG+"\n" {
+		t.Fatalf("XDG config get = (%d) %q / %s; want %q", code, out, errOut, wantXDG+"\n")
+	}
+
+	// MIA_CONFIG overrides XDG_CONFIG_HOME.
+	envWithBoth := map[string]string{"XDG_CONFIG_HOME": xdgDir, "MIA_CONFIG": envCfg}
+	if code, out, errOut := run(envWithBoth, "config", "get"); code != domain.ExitOK || out != envCfg+"\n" {
+		t.Fatalf("MIA_CONFIG config get = (%d) %q / %s; want %q", code, out, errOut, envCfg+"\n")
+	}
+
+	// --config overrides MIA_CONFIG.
+	if code, out, errOut := run(envWithBoth, "--config", flagCfg, "config", "get"); code != domain.ExitOK || out != flagCfg+"\n" {
+		t.Fatalf("--config config get = (%d) %q / %s; want %q", code, out, errOut, flagCfg+"\n")
+	}
+
+	// --json emits {"config_path": "<path>"}.
+	code, out, errOut := run(envWithBoth, "--json", "--config", flagCfg, "config", "get")
+	if code != domain.ExitOK {
+		t.Fatalf("config get --json failed (%d): %s", code, errOut)
+	}
+	var parsed struct {
+		ConfigPath string `json:"config_path"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil || parsed.ConfigPath != flagCfg {
+		t.Fatalf("config get --json = %q (err=%v), want config_path=%q", out, err, flagCfg)
+	}
+
+	// Corrupted YAML still prints the path without failing.
+	if err := os.WriteFile(flagCfg, []byte(":::invalid: [yaml\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := run(map[string]string{}, "--config", flagCfg, "config", "get"); code != domain.ExitOK || out != flagCfg+"\n" {
+		t.Fatalf("corrupted YAML config get = (%d) %q / %s; want %q", code, out, errOut, flagCfg+"\n")
+	}
+
+	// Extra positional arg fails with ExitUsage (2).
+	if code, _, _ := run(map[string]string{}, "config", "get", "extra"); code != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for extra arg on config get, got %d", code)
+	}
+}

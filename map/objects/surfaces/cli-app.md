@@ -21,7 +21,7 @@ The dependency-injected CLI runtime (`cli.App`, `cli.GlobalOptions`, `cli.NewRoo
 
 - Container & options: `VersionInfo`, `GlobalOptions` (`JSON`, `URL`, `ConfigPath`, `Timeout`), `App` struct + `With*` functional options, `NewApp` — `internal/cli/app.go:16-144`
 - Wiring helpers: `configStore()`, `formatter()`, `newClient()`, `newAuthenticatedClient()` — `internal/cli/app.go:154-210`
-- Command tree & exit dispatch: `NewRootCmd` (12 subcommands: `add`, `get`, `list`, `search`, `update`, `delete`, `attachment`, `project`, `init`, `auth`, `setup`, `version`) and `Execute` — `internal/cli/root.go:16-111`
+- Command tree & exit dispatch: `NewRootCmd` (13 subcommands: `add`, `get`, `list`, `search`, `update`, `delete`, `attachment`, `project`, `init`, `config`, `auth`, `setup`, `version`) and `Execute` — `internal/cli/root.go`
 - Binary entrypoint: `main()` sets up `signal.NotifyContext` (`SIGINT`/`SIGTERM`), injects ldflags version info, calls `os.Exit(cli.Execute(...))` — `cmd/mia/main.go:18-29`
 
 ## Connected to
@@ -33,7 +33,7 @@ The dependency-injected CLI runtime (`cli.App`, `cli.GlobalOptions`, `cli.NewRoo
 
 ## If you change this
 
-- **Hits:** `cmd/mia/main.go`, `internal/cli/{app,root,memory,project,attachment,auth,init,setup,input}.go`, `internal/cli/cli_test.go`, [SKILL.md](../../../SKILL.md) (if flags/commands change)
+- **Hits:** `cmd/mia/main.go`, `internal/cli/{app,root,memory,project,attachment,auth,config,init,setup,input}.go`, `internal/cli/cli_test.go`, [SKILL.md](../../../SKILL.md) (if flags/commands change)
 - **Does not hit:** [PBSchema](pb-schema.md) or `internal/domain/models.go`
 
 ## Surfaces

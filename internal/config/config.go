@@ -17,19 +17,41 @@ const (
 	EnvURL               = "MIA_URL"
 	EnvToken             = "MIA_TOKEN"
 	EnvProject           = "MIA_PROJECT"
+	EnvWriteOutput       = "MIA_WRITE_OUTPUT"
 	EnvEmail             = "MIA_EMAIL"
 	EnvPassword          = "MIA_PASSWORD"
 	EnvSuperuserEmail    = "MIA_SUPERUSER_EMAIL"
 	EnvSuperuserPassword = "MIA_SUPERUSER_PASSWORD"
+
+	WriteOutputCompact = "compact"
+	WriteOutputFull    = "full"
 )
+
+// NormalizeWriteOutput validates and normalizes the write_output mode.
+// Empty string defaults to WriteOutputCompact.
+func NormalizeWriteOutput(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	switch strings.ToLower(trimmed) {
+	case "", WriteOutputCompact:
+		return WriteOutputCompact, nil
+	case WriteOutputFull:
+		return WriteOutputFull, nil
+	default:
+		return "", domain.NewUsageError(
+			fmt.Sprintf("invalid write_output %q", trimmed),
+			`must be "compact" or "full"`,
+		)
+	}
+}
 
 // Config represents the persisted YAML configuration file (~/.config/mia/config.yaml).
 // Passwords are never stored on disk.
 type Config struct {
-	URL    string `yaml:"url,omitempty"`
-	Token  string `yaml:"token,omitempty"`
-	Email  string `yaml:"email,omitempty"`
-	UserID string `yaml:"user_id,omitempty"`
+	URL         string `yaml:"url,omitempty"`
+	Token       string `yaml:"token,omitempty"`
+	Email       string `yaml:"email,omitempty"`
+	UserID      string `yaml:"user_id,omitempty"`
+	WriteOutput string `yaml:"write_output,omitempty"`
 }
 
 // ResolvedConfig represents effective runtime settings after applying env and flag overrides.
@@ -41,6 +63,7 @@ type ResolvedConfig struct {
 	Email       string
 	Password    string // populated only from MIA_PASSWORD
 	UserID      string
+	WriteOutput string // "compact" or "full"
 }
 
 // Store handles loading and atomically persisting mia configuration with injectable OS hooks.
@@ -78,15 +101,19 @@ func (s *Store) DefaultPath() (string, error) {
 	return filepath.Join(home, ".config", "mia", "config.yaml"), nil
 }
 
+// ResolvePath returns explicitPath if non-empty (after trimming), otherwise DefaultPath().
+func (s *Store) ResolvePath(explicitPath string) (string, error) {
+	if p := strings.TrimSpace(explicitPath); p != "" {
+		return p, nil
+	}
+	return s.DefaultPath()
+}
+
 // Load reads config from explicitPath or DefaultPath(). Missing files return an empty Config without error.
 func (s *Store) Load(explicitPath string) (Config, string, error) {
-	path := strings.TrimSpace(explicitPath)
-	if path == "" {
-		var err error
-		path, err = s.DefaultPath()
-		if err != nil {
-			return Config{}, "", err
-		}
+	path, err := s.ResolvePath(explicitPath)
+	if err != nil {
+		return Config{}, "", err
 	}
 
 	data, err := os.ReadFile(path)
@@ -108,29 +135,49 @@ func (s *Store) Load(explicitPath string) (Config, string, error) {
 	cfg.Token = cleanToken(cfg.Token)
 	cfg.Email = strings.TrimSpace(cfg.Email)
 	cfg.UserID = strings.TrimSpace(cfg.UserID)
+	if trimmedWO := strings.TrimSpace(cfg.WriteOutput); trimmedWO != "" {
+		norm, err := NormalizeWriteOutput(trimmedWO)
+		if err != nil {
+			return Config{}, path, domain.NewUsageError(
+				fmt.Sprintf("invalid write_output %q in %s", trimmedWO, path),
+				`must be "compact" or "full"`,
+			)
+		}
+		cfg.WriteOutput = norm
+	} else {
+		cfg.WriteOutput = ""
+	}
 	return cfg, path, nil
 }
 
 // Save writes cfg atomically with directory mode 0700 and file mode 0600.
 func (s *Store) Save(path string, cfg Config) error {
-	if strings.TrimSpace(path) == "" {
-		var err error
-		path, err = s.DefaultPath()
-		if err != nil {
-			return err
-		}
+	resolvedPath, err := s.ResolvePath(path)
+	if err != nil {
+		return err
 	}
+	path = resolvedPath
 
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create config directory %s: %w", dir, err)
 	}
 
+	writeOutput := ""
+	if strings.TrimSpace(cfg.WriteOutput) != "" {
+		norm, err := NormalizeWriteOutput(cfg.WriteOutput)
+		if err != nil {
+			return err
+		}
+		writeOutput = norm
+	}
+
 	clean := Config{
-		URL:    strings.TrimSpace(cfg.URL),
-		Token:  cleanToken(cfg.Token),
-		Email:  strings.TrimSpace(cfg.Email),
-		UserID: strings.TrimSpace(cfg.UserID),
+		URL:         strings.TrimSpace(cfg.URL),
+		Token:       cleanToken(cfg.Token),
+		Email:       strings.TrimSpace(cfg.Email),
+		UserID:      strings.TrimSpace(cfg.UserID),
+		WriteOutput: writeOutput,
 	}
 
 	data, err := yaml.Marshal(clean)
@@ -182,6 +229,10 @@ func (s *Store) Effective(explicitPath, flagURL string) (ResolvedConfig, error) 
 		TokenSource: "none",
 		Email:       cfg.Email,
 		UserID:      cfg.UserID,
+		WriteOutput: WriteOutputCompact,
+	}
+	if cfg.WriteOutput != "" {
+		res.WriteOutput = cfg.WriteOutput
 	}
 	if res.Token != "" {
 		res.TokenSource = "config"
@@ -204,6 +255,16 @@ func (s *Store) Effective(explicitPath, flagURL string) (ResolvedConfig, error) 
 	}
 	if envPass, ok := s.LookupEnv(EnvPassword); ok && envPass != "" {
 		res.Password = envPass
+	}
+	if envWO, ok := s.LookupEnv(EnvWriteOutput); ok && strings.TrimSpace(envWO) != "" {
+		norm, err := NormalizeWriteOutput(envWO)
+		if err != nil {
+			return ResolvedConfig{}, domain.NewUsageError(
+				fmt.Sprintf("invalid %s %q", EnvWriteOutput, strings.TrimSpace(envWO)),
+				`must be "compact" or "full"`,
+			)
+		}
+		res.WriteOutput = norm
 	}
 
 	return res, nil

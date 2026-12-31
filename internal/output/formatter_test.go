@@ -239,3 +239,215 @@ func TestFormatterAttachmentsAndByteSize(t *testing.T) {
 		t.Fatalf("unexpected WriteDownloadResults output:\n%s", out.String())
 	}
 }
+
+func TestFormatterWriteSavedModes(t *testing.T) {
+	att1 := domain.Attachment{ID: "att_1", MemoryID: "m1", Filename: "memory.go", Size: 4096, MimeType: "text/plain"}
+	att2 := domain.Attachment{ID: "att_2", MemoryID: "m1", Filename: "notes.txt", Size: 128, MimeType: "text/plain"}
+	memNoAtt := domain.Memory{
+		ID:          "m1",
+		ProjectSlug: "mia",
+		Title:       "Saved Title",
+		Content:     strPtr("secret long body"),
+		Tags:        []string{"doc"},
+		Updated:     "2026-12-22T10:00:00Z",
+	}
+	memOneAtt := memNoAtt
+	memOneAtt.Attachments = []domain.Attachment{att1}
+	memOneAtt.AttachmentCount = 1
+	memTwoAtt := memNoAtt
+	memTwoAtt.Attachments = []domain.Attachment{att1, att2}
+	memTwoAtt.AttachmentCount = 2
+
+	proj := domain.Project{
+		ID:          "proj_1",
+		Slug:        "alpha",
+		Name:        "Alpha",
+		Description: "Project desc",
+		Updated:     "2026-12-22T10:00:00Z",
+	}
+
+	var out bytes.Buffer
+	tf := NewFormatter(&out, &bytes.Buffer{}, false)
+	jf := NewFormatter(&out, &bytes.Buffer{}, true)
+
+	// WriteMemorySaved: compact add/update with 0, 1, 2 attachments.
+	out.Reset()
+	if err := tf.WriteMemorySaved(memNoAtt, "add", false); err != nil {
+		t.Fatalf("WriteMemorySaved add: %v", err)
+	}
+	if out.String() != "saved memory m1\n" {
+		t.Fatalf("got %q, want %q", out.String(), "saved memory m1\n")
+	}
+
+	out.Reset()
+	if err := tf.WriteMemorySaved(memOneAtt, "add", false); err != nil {
+		t.Fatalf("WriteMemorySaved add 1 att: %v", err)
+	}
+	if out.String() != "saved memory m1 (1 file)\n" {
+		t.Fatalf("got %q, want %q", out.String(), "saved memory m1 (1 file)\n")
+	}
+
+	out.Reset()
+	if err := tf.WriteMemorySaved(memTwoAtt, "add", false); err != nil {
+		t.Fatalf("WriteMemorySaved add 2 att: %v", err)
+	}
+	if out.String() != "saved memory m1 (2 files)\n" {
+		t.Fatalf("got %q, want %q", out.String(), "saved memory m1 (2 files)\n")
+	}
+
+	out.Reset()
+	if err := tf.WriteMemorySaved(memTwoAtt, "update", false); err != nil {
+		t.Fatalf("WriteMemorySaved update: %v", err)
+	}
+	if out.String() != "updated memory m1\n" {
+		t.Fatalf("got %q, want %q", out.String(), "updated memory m1\n")
+	}
+
+	// WriteMemorySaved: full text.
+	out.Reset()
+	if err := tf.WriteMemorySaved(memNoAtt, "add", true); err != nil {
+		t.Fatalf("WriteMemorySaved full: %v", err)
+	}
+	if !strings.Contains(out.String(), "# Saved Title") || !strings.Contains(out.String(), "---\nsecret long body") {
+		t.Fatalf("unexpected full WriteMemorySaved output:\n%s", out.String())
+	}
+
+	// WriteMemorySaved: --json with full=false still emits full JSON with content.
+	out.Reset()
+	if err := jf.WriteMemorySaved(memNoAtt, "add", false); err != nil {
+		t.Fatalf("WriteMemorySaved json: %v", err)
+	}
+	var parsedMem domain.Memory
+	if err := json.Unmarshal(out.Bytes(), &parsedMem); err != nil {
+		t.Fatalf("invalid memory JSON: %v", err)
+	}
+	if parsedMem.ID != "m1" || parsedMem.ContentValue() != "secret long body" {
+		t.Fatalf("expected full memory JSON, got %+v", parsedMem)
+	}
+
+	// WriteAttachmentSaved: compact add/update, full text, JSON full even when full=false.
+	out.Reset()
+	if err := tf.WriteAttachmentSaved(att1, "add", false); err != nil {
+		t.Fatalf("WriteAttachmentSaved add: %v", err)
+	}
+	if out.String() != "saved attachment att_1\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	out.Reset()
+	if err := tf.WriteAttachmentSaved(att1, "update", false); err != nil {
+		t.Fatalf("WriteAttachmentSaved update: %v", err)
+	}
+	if out.String() != "updated attachment att_1\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	out.Reset()
+	if err := tf.WriteAttachmentSaved(att1, "add", true); err != nil {
+		t.Fatalf("WriteAttachmentSaved full: %v", err)
+	}
+	if !strings.Contains(out.String(), "# memory.go") {
+		t.Fatalf("unexpected full WriteAttachmentSaved:\n%s", out.String())
+	}
+	out.Reset()
+	if err := jf.WriteAttachmentSaved(att1, "add", false); err != nil {
+		t.Fatalf("WriteAttachmentSaved json: %v", err)
+	}
+	var parsedAtt domain.Attachment
+	if err := json.Unmarshal(out.Bytes(), &parsedAtt); err != nil || parsedAtt.Filename != "memory.go" {
+		t.Fatalf("expected full single attachment JSON, err=%v out=%s", err, out.String())
+	}
+
+	// WriteAttachmentsSaved: compact 0, 1, 2 items, full text, JSON array even when full=false.
+	out.Reset()
+	if err := tf.WriteAttachmentsSaved(nil, false); err != nil {
+		t.Fatalf("WriteAttachmentsSaved empty: %v", err)
+	}
+	if out.String() != "No attachments.\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	out.Reset()
+	if err := tf.WriteAttachmentsSaved([]domain.Attachment{att1}, false); err != nil {
+		t.Fatalf("WriteAttachmentsSaved 1: %v", err)
+	}
+	if out.String() != "saved attachment att_1\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	out.Reset()
+	if err := tf.WriteAttachmentsSaved([]domain.Attachment{att1, att2}, false); err != nil {
+		t.Fatalf("WriteAttachmentsSaved 2: %v", err)
+	}
+	if out.String() != "saved 2 attachments (att_1, att_2)\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	out.Reset()
+	if err := tf.WriteAttachmentsSaved([]domain.Attachment{att1, att2}, true); err != nil {
+		t.Fatalf("WriteAttachmentsSaved full: %v", err)
+	}
+	if !strings.Contains(out.String(), "memory.go") || !strings.Contains(out.String(), "notes.txt") {
+		t.Fatalf("unexpected full WriteAttachmentsSaved:\n%s", out.String())
+	}
+	out.Reset()
+	if err := jf.WriteAttachmentsSaved([]domain.Attachment{att1, att2}, false); err != nil {
+		t.Fatalf("WriteAttachmentsSaved json: %v", err)
+	}
+	var parsedAtts []domain.Attachment
+	if err := json.Unmarshal(out.Bytes(), &parsedAtts); err != nil || len(parsedAtts) != 2 {
+		t.Fatalf("expected full attachment JSON array, err=%v out=%s", err, out.String())
+	}
+
+	// WriteProjectSaved: compact create/update, full text, JSON full even when full=false.
+	out.Reset()
+	if err := tf.WriteProjectSaved(proj, "create", false); err != nil {
+		t.Fatalf("WriteProjectSaved create: %v", err)
+	}
+	if out.String() != "created project \"alpha\"\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	out.Reset()
+	if err := tf.WriteProjectSaved(proj, "update", false); err != nil {
+		t.Fatalf("WriteProjectSaved update: %v", err)
+	}
+	if out.String() != "updated project \"alpha\"\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	out.Reset()
+	if err := tf.WriteProjectSaved(proj, "create", true); err != nil {
+		t.Fatalf("WriteProjectSaved full: %v", err)
+	}
+	if !strings.Contains(out.String(), "# alpha") || !strings.Contains(out.String(), "Project desc") {
+		t.Fatalf("unexpected full WriteProjectSaved:\n%s", out.String())
+	}
+	out.Reset()
+	if err := jf.WriteProjectSaved(proj, "create", false); err != nil {
+		t.Fatalf("WriteProjectSaved json: %v", err)
+	}
+	var parsedProj domain.Project
+	if err := json.Unmarshal(out.Bytes(), &parsedProj); err != nil || parsedProj.Description != "Project desc" {
+		t.Fatalf("expected full project JSON, err=%v out=%s", err, out.String())
+	}
+}
+
+func TestFormatterWriteConfigPath(t *testing.T) {
+	var out bytes.Buffer
+	tf := NewFormatter(&out, &bytes.Buffer{}, false)
+	if err := tf.WriteConfigPath("/tmp/mia/config.yaml"); err != nil {
+		t.Fatalf("WriteConfigPath text: %v", err)
+	}
+	if out.String() != "/tmp/mia/config.yaml\n" {
+		t.Fatalf("got %q, want %q", out.String(), "/tmp/mia/config.yaml\n")
+	}
+
+	out.Reset()
+	jf := NewFormatter(&out, &bytes.Buffer{}, true)
+	if err := jf.WriteConfigPath("/tmp/mia/config.yaml"); err != nil {
+		t.Fatalf("WriteConfigPath json: %v", err)
+	}
+	var parsed struct {
+		ConfigPath string `json:"config_path"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid config path JSON %q: %v", out.String(), err)
+	}
+	if parsed.ConfigPath != "/tmp/mia/config.yaml" {
+		t.Fatalf("parsed config_path = %q, want /tmp/mia/config.yaml", parsed.ConfigPath)
+	}
+}

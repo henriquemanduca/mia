@@ -19,9 +19,9 @@ Credentials are restricted to JWTs only—passwords are never persisted to disk,
 
 ## Shape
 
-- Env constants: `MIA_CONFIG`, `MIA_URL`, `MIA_TOKEN`, `MIA_PROJECT`, `MIA_EMAIL`, `MIA_PASSWORD`, `MIA_SUPERUSER_EMAIL`, `MIA_SUPERUSER_PASSWORD` — `internal/config/config.go:15-24`
-- Persisted YAML (`Config`: `url`, `token`, `email`, `user_id`) vs runtime `ResolvedConfig` (adds `ConfigPath`, `TokenSource`: `"env"|"config"|"none"`, `Password` from env only) — `internal/config/config.go:28-44`
-- Precedence: path (`--config` > `MIA_CONFIG` > `$XDG_CONFIG_HOME/mia/config.yaml` > `~/.config/mia/config.yaml`), URL (`--url` > `MIA_URL` > `config.yaml`), token (`MIA_TOKEN` > `config.yaml`, stripping optional `Bearer ` prefix) — `internal/config/config.go:65-77`, `167-218`
+- Env constants: `MIA_CONFIG`, `MIA_URL`, `MIA_TOKEN`, `MIA_PROJECT`, `MIA_WRITE_OUTPUT`, `MIA_EMAIL`, `MIA_PASSWORD`, `MIA_SUPERUSER_EMAIL`, `MIA_SUPERUSER_PASSWORD` — `internal/config/config.go`
+- Persisted YAML (`Config`: `url`, `token`, `email`, `user_id`, `write_output`) vs runtime `ResolvedConfig` (adds `ConfigPath`, `TokenSource`: `"env"|"config"|"none"`, `Password` from env only, `WriteOutput`: `"compact"|"full"`, validated via `NormalizeWriteOutput`) — `internal/config/config.go`
+- Precedence: path (`ResolvePath` / `DefaultPath`: `--config` > `MIA_CONFIG` > `$XDG_CONFIG_HOME/mia/config.yaml` > `~/.config/mia/config.yaml`), URL (`--url` > `MIA_URL` > `config.yaml`), token (`MIA_TOKEN` > `config.yaml`, stripping optional `Bearer ` prefix), write output (`--full`/`--full=false` > `MIA_WRITE_OUTPUT` > `config.yaml` `write_output` > `compact`) — `internal/config/config.go`, `internal/cli/app.go`
 - Local binding: `ProjectFile` (`.mia.yaml`), `FindProjectFile` (upward walk + slug validation), `WriteProjectFile` (`ExitConflict` unless `--force`) — `internal/config/project_file.go:15-95`
 
 ## Connected to
@@ -34,7 +34,7 @@ Credentials are restricted to JWTs only—passwords are never persisted to disk,
 ## If you change this
 
 - **Hits:** `internal/config/config.go`, `internal/config/project_file.go`, `internal/cli/app.go` (`newClient`, `newAuthenticatedClient`), `internal/cli/auth.go`, `internal/cli/setup.go` (`--save-url`), `internal/cli/init.go`
-- **Does not hit:** [PBSchema](../surfaces/pb-schema.md) or [Formatter](../surfaces/formatter.md) (except `AuthStatusView` fields)
+- **Does not hit:** [PBSchema](../surfaces/pb-schema.md) or [Formatter](../surfaces/formatter.md) (except `AuthStatusView` fields and `Write*Saved` mode selection via `resolveWriteFull`)
 
 ## Surfaces
 

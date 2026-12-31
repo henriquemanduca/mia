@@ -40,6 +40,23 @@ func TestStoreDefaultPathPrecedence(t *testing.T) {
 	if err != nil || got != "/home/tester/.config/mia/config.yaml" {
 		t.Fatalf("got %q, err %v; want /home/tester/.config/mia/config.yaml", got, err)
 	}
+
+	got, err = s1.ResolvePath("  /flag/mia.yaml  ")
+	if err != nil || got != "/flag/mia.yaml" {
+		t.Fatalf("ResolvePath explicit = %q, err %v; want /flag/mia.yaml", got, err)
+	}
+	got, err = s1.ResolvePath("   ")
+	if err != nil || got != "/custom/mia.yaml" {
+		t.Fatalf("ResolvePath blank = %q, err %v; want /custom/mia.yaml", got, err)
+	}
+	got, err = s2.ResolvePath("")
+	if err != nil || got != "/xdg/mia/config.yaml" {
+		t.Fatalf("ResolvePath fallback xdg = %q, err %v; want /xdg/mia/config.yaml", got, err)
+	}
+	got, err = s3.ResolvePath("")
+	if err != nil || got != "/home/tester/.config/mia/config.yaml" {
+		t.Fatalf("ResolvePath fallback home = %q, err %v; want /home/tester/.config/mia/config.yaml", got, err)
+	}
 }
 
 func TestStoreSaveLoadPermissionsAndOverrides(t *testing.T) {
@@ -209,5 +226,86 @@ func TestResolveWriteAndReadScopes(t *testing.T) {
 		if _, err := ResolveReadScope(tc.proj, tc.global, tc.inc, tc.all, mapLookup(map[string]string{}), emptyDir); domain.ExitCodeOf(err) != domain.ExitUsage {
 			t.Errorf("ResolveReadScope(%+v) expected usage error, got %v", tc, err)
 		}
+	}
+}
+
+func TestStoreWriteOutputConfigAndEnv(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	homeFn := func() (string, error) { return dir, nil }
+
+	baseStore := NewStore(mapLookup(map[string]string{}), homeFn)
+
+	// Default Effective() is compact when unset/missing.
+	eff, err := baseStore.Effective(cfgPath, "")
+	if err != nil {
+		t.Fatalf("effective default: %v", err)
+	}
+	if eff.WriteOutput != WriteOutputCompact {
+		t.Fatalf("default WriteOutput = %q, want %q", eff.WriteOutput, WriteOutputCompact)
+	}
+
+	// Save normalizes whitespace/case and round-trips through Load/Effective.
+	if err := baseStore.Save(cfgPath, Config{URL: "https://pb.example.com", WriteOutput: " FULL "}); err != nil {
+		t.Fatalf("save write_output: %v", err)
+	}
+	loaded, _, err := baseStore.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("load write_output: %v", err)
+	}
+	if loaded.WriteOutput != WriteOutputFull {
+		t.Fatalf("loaded WriteOutput = %q, want %q", loaded.WriteOutput, WriteOutputFull)
+	}
+	eff, err = baseStore.Effective(cfgPath, "")
+	if err != nil {
+		t.Fatalf("effective full from config: %v", err)
+	}
+	if eff.WriteOutput != WriteOutputFull {
+		t.Fatalf("effective WriteOutput = %q, want %q", eff.WriteOutput, WriteOutputFull)
+	}
+
+	// Env overrides config.yaml (full -> compact).
+	envCompactStore := NewStore(mapLookup(map[string]string{EnvWriteOutput: "compact"}), homeFn)
+	eff, err = envCompactStore.Effective(cfgPath, "")
+	if err != nil {
+		t.Fatalf("effective env compact override: %v", err)
+	}
+	if eff.WriteOutput != WriteOutputCompact {
+		t.Fatalf("effective WriteOutput = %q, want %q", eff.WriteOutput, WriteOutputCompact)
+	}
+
+	// Env overrides config.yaml (compact -> full).
+	if err := baseStore.Save(cfgPath, Config{URL: "https://pb.example.com", WriteOutput: WriteOutputCompact}); err != nil {
+		t.Fatalf("save compact: %v", err)
+	}
+	envFullStore := NewStore(mapLookup(map[string]string{EnvWriteOutput: " FULL "}), homeFn)
+	eff, err = envFullStore.Effective(cfgPath, "")
+	if err != nil {
+		t.Fatalf("effective env full override: %v", err)
+	}
+	if eff.WriteOutput != WriteOutputFull {
+		t.Fatalf("effective WriteOutput = %q, want %q", eff.WriteOutput, WriteOutputFull)
+	}
+
+	// Invalid env returns ExitUsage.
+	envBadStore := NewStore(mapLookup(map[string]string{EnvWriteOutput: "verbose"}), homeFn)
+	if _, err := envBadStore.Effective(cfgPath, ""); domain.ExitCodeOf(err) != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for invalid %s, got %v", EnvWriteOutput, err)
+	}
+
+	// Invalid Save returns ExitUsage.
+	if err := baseStore.Save(cfgPath, Config{WriteOutput: "verbose"}); domain.ExitCodeOf(err) != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for Save invalid WriteOutput, got %v", err)
+	}
+
+	// Invalid config.yaml returns ExitUsage on Load and Effective.
+	if err := os.WriteFile(cfgPath, []byte("write_output: noisy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := baseStore.Load(cfgPath); domain.ExitCodeOf(err) != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for invalid config write_output on Load, got %v", err)
+	}
+	if _, err := baseStore.Effective(cfgPath, ""); domain.ExitCodeOf(err) != domain.ExitUsage {
+		t.Fatalf("expected ExitUsage for invalid config write_output on Effective, got %v", err)
 	}
 }

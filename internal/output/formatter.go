@@ -110,6 +110,24 @@ func (f *Formatter) WriteMemory(m domain.Memory, raw bool) error {
 	return f.writeMemoryText(m)
 }
 
+// WriteMemorySaved outputs a memory after add/update: full record when JSON or full is true,
+// otherwise a minimal single-line confirmation.
+func (f *Formatter) WriteMemorySaved(m domain.Memory, action string, full bool) error {
+	if f.JSON || full {
+		return f.WriteMemory(m, false)
+	}
+	verb := "saved"
+	if action == "update" {
+		verb = "updated"
+	}
+	if action == "add" && len(m.Attachments) > 0 {
+		_, err := fmt.Fprintf(f.Out, "%s memory %s (%s)\n", verb, m.ID, formatAttachmentCountLabel(len(m.Attachments)))
+		return err
+	}
+	_, err := fmt.Fprintf(f.Out, "%s memory %s\n", verb, m.ID)
+	return err
+}
+
 // WriteMemoriesDetail outputs one or more full memory records.
 func (f *Formatter) WriteMemoriesDetail(items []domain.Memory) error {
 	if f.JSON {
@@ -310,6 +328,41 @@ func (f *Formatter) WriteAttachments(items []domain.Attachment) error {
 	return err
 }
 
+// WriteAttachmentSaved outputs a single attachment after add/update: full metadata when JSON or full is true,
+// otherwise a minimal single-line confirmation.
+func (f *Formatter) WriteAttachmentSaved(a domain.Attachment, action string, full bool) error {
+	if f.JSON || full {
+		return f.WriteAttachment(a)
+	}
+	verb := "saved"
+	if action == "update" {
+		verb = "updated"
+	}
+	_, err := fmt.Fprintf(f.Out, "%s attachment %s\n", verb, a.ID)
+	return err
+}
+
+// WriteAttachmentsSaved outputs one or more attachments after upload: full metadata when JSON or full is true,
+// otherwise a minimal single-line confirmation.
+func (f *Formatter) WriteAttachmentsSaved(items []domain.Attachment, full bool) error {
+	if f.JSON || full {
+		return f.WriteAttachments(items)
+	}
+	if len(items) == 0 {
+		_, err := io.WriteString(f.Out, "No attachments.\n")
+		return err
+	}
+	if len(items) == 1 {
+		return f.WriteAttachmentSaved(items[0], "add", false)
+	}
+	ids := make([]string, 0, len(items))
+	for _, a := range items {
+		ids = append(ids, a.ID)
+	}
+	_, err := fmt.Fprintf(f.Out, "saved %d attachments (%s)\n", len(items), strings.Join(ids, ", "))
+	return err
+}
+
 // WriteAttachmentList outputs a paginated list of attachments.
 func (f *Formatter) WriteAttachmentList(res domain.PageResult[domain.Attachment]) error {
 	if f.JSON {
@@ -398,6 +451,20 @@ func (f *Formatter) WriteProject(p domain.Project) error {
 	return err
 }
 
+// WriteProjectSaved outputs a project after create/update: full metadata when JSON or full is true,
+// otherwise a minimal single-line confirmation.
+func (f *Formatter) WriteProjectSaved(p domain.Project, action string, full bool) error {
+	if f.JSON || full {
+		return f.WriteProject(p)
+	}
+	verb := "created"
+	if action == "update" {
+		verb = "updated"
+	}
+	_, err := fmt.Fprintf(f.Out, "%s project %q\n", verb, p.Slug)
+	return err
+}
+
 // WriteProjectList outputs a paginated list of projects.
 func (f *Formatter) WriteProjectList(res domain.PageResult[domain.Project]) error {
 	if f.JSON {
@@ -436,6 +503,19 @@ func (f *Formatter) WriteAction(action, resource, id, message string) error {
 		})
 	}
 	_, err := fmt.Fprintf(f.Out, "%s\n", message)
+	return err
+}
+
+// WriteConfigPath outputs the active config file path as plain text or JSON.
+func (f *Formatter) WriteConfigPath(path string) error {
+	if f.JSON {
+		return f.writeJSON(struct {
+			ConfigPath string `json:"config_path"`
+		}{
+			ConfigPath: path,
+		})
+	}
+	_, err := fmt.Fprintf(f.Out, "%s\n", path)
 	return err
 }
 
